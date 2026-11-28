@@ -88,7 +88,7 @@ The plugin adds toolbar buttons and Edit menu commands for:
 
 - Insert or Toggle alert
 - Insert or Toggle blockquote
-- Clear Markdown formatting in selection
+- Clear Inline formatting in selection
 
 ### Insert or Toggle alert
 
@@ -114,18 +114,16 @@ Behavior:
 - With no selection, convert the current paragraph or line into a blockquote
 - With a selection, convert the selected paragraphs or lines into blockquotes
 
-### Clear Markdown formatting in selection
+### Clear Inline formatting in selection
 
 Default shortcut: none
 
 Behavior:
 
 - Works on the current non-empty selection ranges
-- Removes supported markdown and inline HTML formatting syntax
-- Removes GitHub alert marker lines like `> [!NOTE]` while preserving any custom alert title text
-- Strips headings, blockquotes, ordered/unordered/nested lists, and task list markers back to plain text
-- Converts external markdown links and image embeds to their raw URLs
-- Preserves Joplin resource links and embeds that target `:/<32 hex>`
+- Removes inline Markdown formatting (`**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, `++underline++`, `^sup^`, `~sub~`, `` `code` ``) and paired inline HTML formatting tags
+- Clears inline formatting inside link labels while preserving links, reference links, images, and footnotes
+- Leaves document structure (headings, blockquotes, alerts, lists, task lists, tables, horizontal rules) and code blocks untouched
 
 ![block formatting commands example](./images/block_commands.gif)
 

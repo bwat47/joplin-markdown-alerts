@@ -39,14 +39,16 @@ describe('createClearFormattingCommand', () => {
             expected: '@@MDCLR0@@ code [Link](https://example.com)',
         },
         {
-            name: 'removes heading and blockquote markers without breaking table pipes or links',
-            input: ['> ## **Title**', '| **A** | [B](https://example.com/path) |'].join('\n'),
-            expected: ['Title', '| A | [B](https://example.com/path) |'].join('\n'),
+            name: 'preserves headings, blockquotes, and setext underlines while clearing inline formatting',
+            input: ['> ## **Title**', 'Setext **Heading**', '=====', '| **A** | [B](https://example.com/path) |'].join(
+                '\n'
+            ),
+            expected: ['> ## Title', 'Setext Heading', '=====', '| A | [B](https://example.com/path) |'].join('\n'),
         },
         {
-            name: 'removes numbered, nested, and task list markers',
+            name: 'preserves numbered, nested, and task list markers while clearing inline formatting',
             input: ['1. **Item**', '  - - _Sub-item_', '- [ ] ~~Task~~', '  1. [x] ++Done++'].join('\n'),
-            expected: ['Item', 'Sub-item', 'Task', 'Done'].join('\n'),
+            expected: ['1. Item', '  - - Sub-item', '- [ ] Task', '  1. [x] Done'].join('\n'),
         },
         {
             name: 'preserves markdown links, images, and html images as-is',
@@ -107,28 +109,31 @@ describe('createClearFormattingCommand', () => {
             ),
         },
         {
-            name: 'removes code markers while preserving literal markdown inside code content',
+            name: 'removes inline code markers while preserving fenced and indented code blocks untouched',
             input: [
-                '`**bold**`',
+                '`**bold**` and `[link](https://example.com) and ~~strike~~`',
                 '```ts',
                 '> not a quote',
-                '# not a heading',
-                '**literal**',
-                '[link](https://example.com)',
+                '**literal** and ==mark== and <strong>tag</strong>',
                 '```',
+                '~~~',
+                '++under++ and ==mark==',
+                '~~~',
+                '',
+                '    const x = ++value++; // **comment**',
             ].join('\n'),
             expected: [
-                '**bold**',
+                '**bold** and [link](https://example.com) and ~~strike~~',
+                '```ts',
                 '> not a quote',
-                '# not a heading',
-                '**literal**',
-                '[link](https://example.com)',
+                '**literal** and ==mark== and <strong>tag</strong>',
+                '```',
+                '~~~',
+                '++under++ and ==mark==',
+                '~~~',
+                '',
+                '    const x = ++value++; // **comment**',
             ].join('\n'),
-        },
-        {
-            name: 'preserves literal markdown inside inline and fenced code after other cleanup passes',
-            input: ['`[link](https://example.com) and ~~strike~~`', '~~~', '++under++ and ==mark==', '~~~'].join('\n'),
-            expected: ['[link](https://example.com) and ~~strike~~', '++under++ and ==mark=='].join('\n'),
         },
         {
             name: 'removes supported html formatting tags',
@@ -136,19 +141,14 @@ describe('createClearFormattingCommand', () => {
             expected: 'Sup Sub Bold Italic',
         },
         {
-            name: 'removes GitHub alert marker lines and keeps custom titles',
+            name: 'preserves GitHub alert markers while clearing inline formatting in alert content',
             input: ['> [!NOTE]', '> body', '> [!WARNING] **Custom** title', '> **bold** body'].join('\n'),
-            expected: ['', 'body', 'Custom title', 'bold body'].join('\n'),
+            expected: ['> [!NOTE]', '> body', '> [!WARNING] Custom title', '> bold body'].join('\n'),
         },
         {
-            name: 'removes plain alert marker lines without blockquote prefixes',
-            input: ['[!TIP]', '[!IMPORTANT] Optional title'].join('\n'),
-            expected: ['', 'Optional title'].join('\n'),
-        },
-        {
-            name: 'removes thematic break lines',
+            name: 'preserves thematic break lines',
             input: ['***', '* * *', '---', '- - -', '___', '_ _ _', '> ---', '> * * *'].join('\n'),
-            expected: ['', '', '', '', '', '', '', ''].join('\n'),
+            expected: ['***', '* * *', '---', '- - -', '___', '_ _ _', '> ---', '> * * *'].join('\n'),
         },
     ])('$name', ({ input, expected }) => {
         expect(runCommand(input)).toBe(expected);
@@ -168,7 +168,7 @@ describe('createClearFormattingCommand', () => {
     });
 
     test('clears multiple non-empty selections independently', () => {
-        const harness = createEditorHarness(['**Bold**', '', '> ## [Label](https://example.com)'].join('\n'));
+        const harness = createEditorHarness(['**Bold**', '', '> ## **[Label](https://example.com)**'].join('\n'));
 
         try {
             const line1 = harness.view.state.doc.line(1);
@@ -184,12 +184,12 @@ describe('createClearFormattingCommand', () => {
             const command = createClearFormattingCommand(harness.view);
 
             expect(command()).toBe(true);
-            expect(harness.getText()).toBe(['Bold', '', '[Label](https://example.com)'].join('\n'));
+            expect(harness.getText()).toBe(['Bold', '', '> ## [Label](https://example.com)'].join('\n'));
             expect(
                 harness.view.state.selection.ranges.map((range) =>
                     harness.view.state.doc.sliceString(range.from, range.to)
                 )
-            ).toEqual(['Bold', '[Label](https://example.com)']);
+            ).toEqual(['Bold', '> ## [Label](https://example.com)']);
         } finally {
             harness.destroy();
         }

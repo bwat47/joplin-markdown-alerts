@@ -3,7 +3,6 @@ import type { EditorView } from '@codemirror/view';
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
 import { GFM, parser, Subscript, Superscript } from '@lezer/markdown';
 
-import { BLOCKQUOTE_PREFIX_PATTERN, GITHUB_ALERT_TYPES, parseGitHubAlertTitleLine } from '../alerts/alertParsing';
 import type { TextChange } from '../shared/commandRangeUtils';
 import { dispatchChangesWithSelections, type ExplicitCursorSelection } from '../shared/commandSelectionUtils';
 
@@ -14,10 +13,6 @@ type PlaceholderStore = {
 
 const PLACEHOLDER_SENTINEL = '\u0000';
 const PLACEHOLDER_LABEL = 'MDCLR';
-const HEADING_PREFIX_REGEX = /^\s{0,3}#{1,6}[ \t]+/;
-const LIST_MARKER_REGEX = /^\s*(?:[-+*]|\d+[.)])\s+/;
-const TASK_LIST_MARKER_REGEX = /^\[[ xX]\]\s+/;
-const PLAIN_ALERT_TITLE_LINE_REGEX = new RegExp(`^\\s*\\[!(${GITHUB_ALERT_TYPES.join('|')})\\](?:[ \\t]+(.*))?$`, 'i');
 const HIGHLIGHT_FORMAT_REGEX = /==(?=\S)([^\n]*?\S)==/g;
 const UNDERLINE_FORMAT_REGEX = /\+\+(?=\S)([^\n]*?\S)\+\+/g;
 const HTML_FORMATTING_TAGS = ['sup', 'sub', 'u', 's', 'strong', 'b', 'em', 'i', 'mark', 'del', 'strike', 'ins', 'span'];
@@ -27,8 +22,7 @@ const HTML_FORMATTING_TAG_REGEXES = HTML_FORMATTING_TAGS.map(
 const MAX_CLEARING_PASSES = 10;
 const MARKDOWN_PARSER = parser.configure([GFM, Superscript, Subscript]);
 const INLINE_MARK_NODE_NAMES = new Set(['EmphasisMark', 'StrikethroughMark', 'SuperscriptMark', 'SubscriptMark']);
-const PROTECTED_NODE_NAMES = new Set(['Image', 'URL', 'LinkLabel']);
-const SEMANTIC_NODE_NAMES = new Set(['FencedCode', 'InlineCode', 'HorizontalRule', ...PROTECTED_NODE_NAMES]);
+const PROTECTED_NODE_NAMES = new Set(['FencedCode', 'CodeBlock', 'HeaderMark', 'Image', 'URL', 'LinkLabel']);
 
 function escapeRegex(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -67,21 +61,6 @@ function getNodeText(text: string, node: SyntaxNode | SyntaxNodeRef): string {
     return text.slice(node.from, node.to);
 }
 
-function findChildNode(node: SyntaxNode, name: string): SyntaxNode | null {
-    const cursor = node.cursor();
-    if (!cursor.firstChild()) {
-        return null;
-    }
-
-    do {
-        if (cursor.name === name) {
-            return cursor.node;
-        }
-    } while (cursor.nextSibling());
-
-    return null;
-}
-
 function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
     const nodes: SyntaxNode[] = [];
     const cursor = node.cursor();
@@ -98,15 +77,6 @@ function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
     return nodes;
 }
 
-function getFencedCodeContent(text: string, node: SyntaxNode): string {
-    const codeTextNode = findChildNode(node, 'CodeText');
-    if (!codeTextNode) {
-        return '';
-    }
-
-    return getNodeText(text, codeTextNode);
-}
-
 function getInlineCodeContent(text: string, node: SyntaxNode): string {
     const codeMarks = findChildNodes(node, 'CodeMark');
     const firstCodeMark = codeMarks[0];
@@ -116,42 +86,6 @@ function getInlineCodeContent(text: string, node: SyntaxNode): string {
     }
 
     return getNodeText(text, node);
-}
-
-function createSemanticNodeEdit(text: string, node: SyntaxNode, store: PlaceholderStore): TextChange | null {
-    if (node.name === 'HorizontalRule') {
-        return {
-            from: node.from,
-            to: node.to,
-            insert: '',
-        };
-    }
-
-    if (node.name === 'FencedCode') {
-        return {
-            from: node.from,
-            to: node.to,
-            insert: store.create(getFencedCodeContent(text, node)),
-        };
-    }
-
-    if (node.name === 'InlineCode') {
-        return {
-            from: node.from,
-            to: node.to,
-            insert: store.create(getInlineCodeContent(text, node)),
-        };
-    }
-
-    if (PROTECTED_NODE_NAMES.has(node.name)) {
-        return {
-            from: node.from,
-            to: node.to,
-            insert: store.create(getNodeText(text, node)),
-        };
-    }
-
-    return null;
 }
 
 function applyTextEdits(text: string, edits: TextChange[]): string {
@@ -171,11 +105,21 @@ function applyLezerFormattingEdits(text: string, store: PlaceholderStore): strin
 
     tree.iterate({
         enter: (node: SyntaxNodeRef) => {
-            if (SEMANTIC_NODE_NAMES.has(node.name)) {
-                const edit = createSemanticNodeEdit(text, node.node, store);
-                if (edit) {
-                    edits.push(edit);
-                }
+            if (node.name === 'InlineCode') {
+                edits.push({
+                    from: node.from,
+                    to: node.to,
+                    insert: store.create(getInlineCodeContent(text, node.node)),
+                });
+                return false;
+            }
+
+            if (PROTECTED_NODE_NAMES.has(node.name)) {
+                edits.push({
+                    from: node.from,
+                    to: node.to,
+                    insert: store.create(getNodeText(text, node)),
+                });
                 return false;
             }
 
@@ -192,50 +136,6 @@ function applyLezerFormattingEdits(text: string, store: PlaceholderStore): strin
     });
 
     return applyTextEdits(text, edits);
-}
-
-function clearAlertTitleLine(line: string): string | null {
-    const parsedAlertLine = parseGitHubAlertTitleLine(line);
-    if (parsedAlertLine) {
-        return 'title' in parsedAlertLine ? parsedAlertLine.title : '';
-    }
-
-    const plainAlertMatch = PLAIN_ALERT_TITLE_LINE_REGEX.exec(line);
-    if (!plainAlertMatch) {
-        return null;
-    }
-
-    return plainAlertMatch[2]?.trim() ?? '';
-}
-
-function clearStructuralLineFormatting(line: string): string {
-    const clearedAlertTitleLine = clearAlertTitleLine(line);
-    if (clearedAlertTitleLine !== null) {
-        return clearedAlertTitleLine;
-    }
-
-    let updatedLine = line.replace(BLOCKQUOTE_PREFIX_PATTERN, '').replace(HEADING_PREFIX_REGEX, '');
-    let strippedListSyntax = false;
-
-    while (true) {
-        const withoutListMarker = updatedLine.replace(LIST_MARKER_REGEX, '');
-        if (withoutListMarker !== updatedLine) {
-            updatedLine = withoutListMarker;
-            strippedListSyntax = true;
-            continue;
-        }
-
-        const withoutTaskMarker = updatedLine.replace(TASK_LIST_MARKER_REGEX, '');
-        if (withoutTaskMarker !== updatedLine) {
-            updatedLine = withoutTaskMarker;
-            strippedListSyntax = true;
-            continue;
-        }
-
-        break;
-    }
-
-    return strippedListSyntax ? updatedLine.trimStart() : updatedLine;
 }
 
 function stripPairedHtmlFormattingTags(text: string): string {
@@ -273,10 +173,6 @@ function createExplicitSelection(range: SelectionRange, updatedTextLength: numbe
 function clearMarkdownFormattingSelectionText(text: string): string {
     const store = createPlaceholderStore(text);
     let updatedText = applyLezerFormattingEdits(text, store);
-    updatedText = updatedText
-        .split('\n')
-        .map((line) => clearStructuralLineFormatting(line))
-        .join('\n');
 
     for (let pass = 0; pass < MAX_CLEARING_PASSES; pass += 1) {
         const nextText = stripMarkdownInlineFormatting(stripPairedHtmlFormattingTags(updatedText));

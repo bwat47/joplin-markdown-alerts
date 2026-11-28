@@ -1,10 +1,10 @@
-import type { SelectionRange } from '@codemirror/state';
+import type { EditorState, SelectionRange } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
-import { GFM, parser, Subscript, Superscript } from '@lezer/markdown';
+import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common';
 
 import type { TextChange } from '../shared/commandRangeUtils';
 import { dispatchChangesWithSelections, type ExplicitCursorSelection } from '../shared/commandSelectionUtils';
+import { getSyntaxTree } from '../shared/syntaxTreeUtils';
 
 type PlaceholderStore = {
     create: (value: string) => string;
@@ -15,12 +15,15 @@ const PLACEHOLDER_SENTINEL = '\u0000';
 const PLACEHOLDER_LABEL = 'MDCLR';
 const HIGHLIGHT_FORMAT_REGEX = /==(?=\S)([^\n]*?\S)==/g;
 const UNDERLINE_FORMAT_REGEX = /\+\+(?=\S)([^\n]*?\S)\+\+/g;
+// Disallow whitespace and `[` before opening `^` so footnotes like `[^1] and [^2]` are never matched.
+const SUPERSCRIPT_FORMAT_REGEX = /(?<!\[)\^([^\s^]+)\^/g;
+// Require single `~` delimiters with no whitespace so `~~strike~~` and `~10 to ~20` are not matched.
+const SUBSCRIPT_FORMAT_REGEX = /(?<!~)~([^\s~]+)~(?!~)/g;
 const HTML_FORMATTING_TAGS = ['sup', 'sub', 'u', 's', 'strong', 'b', 'em', 'i', 'mark', 'del', 'strike', 'ins', 'span'];
 const HTML_FORMATTING_TAG_REGEXES = HTML_FORMATTING_TAGS.map(
     (tagName) => new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'gi')
 );
 const MAX_CLEARING_PASSES = 10;
-const MARKDOWN_PARSER = parser.configure([GFM, Superscript, Subscript]);
 const INLINE_MARK_NODE_NAMES = new Set(['EmphasisMark', 'StrikethroughMark', 'SuperscriptMark', 'SubscriptMark']);
 const PROTECTED_NODE_NAMES = new Set(['FencedCode', 'CodeBlock', 'HeaderMark', 'Image', 'URL', 'LinkLabel']);
 
@@ -57,10 +60,6 @@ function createPlaceholderStore(sourceText: string): PlaceholderStore {
     };
 }
 
-function getNodeText(text: string, node: SyntaxNode | SyntaxNodeRef): string {
-    return text.slice(node.from, node.to);
-}
-
 function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
     const nodes: SyntaxNode[] = [];
     const cursor = node.cursor();
@@ -77,15 +76,15 @@ function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
     return nodes;
 }
 
-function getInlineCodeContent(text: string, node: SyntaxNode): string {
+function getInlineCodeContent(state: EditorState, node: SyntaxNode): string {
     const codeMarks = findChildNodes(node, 'CodeMark');
     const firstCodeMark = codeMarks[0];
     const lastCodeMark = codeMarks[codeMarks.length - 1];
     if (codeMarks.length >= 2 && firstCodeMark && lastCodeMark) {
-        return text.slice(firstCodeMark.to, lastCodeMark.from);
+        return state.doc.sliceString(firstCodeMark.to, lastCodeMark.from);
     }
 
-    return getNodeText(text, node);
+    return state.doc.sliceString(node.from, node.to);
 }
 
 function applyTextEdits(text: string, edits: TextChange[]): string {
@@ -99,43 +98,73 @@ function applyTextEdits(text: string, edits: TextChange[]): string {
     return updatedText;
 }
 
-function applyLezerFormattingEdits(text: string, store: PlaceholderStore): string {
-    const tree = MARKDOWN_PARSER.parse(text);
+function createProtectedRangeEdit(
+    selectedText: string,
+    range: SelectionRange,
+    node: SyntaxNodeRef,
+    store: PlaceholderStore
+): TextChange {
+    const from = Math.max(node.from, range.from) - range.from;
+    const to = Math.min(node.to, range.to) - range.from;
+
+    return {
+        from,
+        to,
+        insert: store.create(selectedText.slice(from, to)),
+    };
+}
+
+function applySyntaxTreeFormattingEdits(
+    state: EditorState,
+    tree: Tree,
+    range: SelectionRange,
+    selectedText: string,
+    store: PlaceholderStore
+): string {
     const edits: TextChange[] = [];
 
     tree.iterate({
+        from: range.from,
+        to: range.to,
         enter: (node: SyntaxNodeRef) => {
+            if (node.to <= range.from || node.from >= range.to) {
+                return false;
+            }
+
             if (node.name === 'InlineCode') {
-                edits.push({
-                    from: node.from,
-                    to: node.to,
-                    insert: store.create(getInlineCodeContent(text, node.node)),
-                });
+                if (node.from >= range.from && node.to <= range.to) {
+                    edits.push({
+                        from: node.from - range.from,
+                        to: node.to - range.from,
+                        insert: store.create(getInlineCodeContent(state, node.node)),
+                    });
+                } else {
+                    edits.push(createProtectedRangeEdit(selectedText, range, node, store));
+                }
                 return false;
             }
 
             if (PROTECTED_NODE_NAMES.has(node.name)) {
-                edits.push({
-                    from: node.from,
-                    to: node.to,
-                    insert: store.create(getNodeText(text, node)),
-                });
+                edits.push(createProtectedRangeEdit(selectedText, range, node, store));
                 return false;
             }
 
             if (INLINE_MARK_NODE_NAMES.has(node.name)) {
-                edits.push({
-                    from: node.from,
-                    to: node.to,
-                    insert: '',
-                });
+                const parent = node.node.parent;
+                if (parent && parent.from >= range.from && parent.to <= range.to) {
+                    edits.push({
+                        from: node.from - range.from,
+                        to: node.to - range.from,
+                        insert: '',
+                    });
+                }
             }
 
             return true;
         },
     });
 
-    return applyTextEdits(text, edits);
+    return applyTextEdits(selectedText, edits);
 }
 
 function stripPairedHtmlFormattingTags(text: string): string {
@@ -149,7 +178,11 @@ function stripPairedHtmlFormattingTags(text: string): string {
 }
 
 function stripMarkdownInlineFormatting(text: string): string {
-    return text.replace(HIGHLIGHT_FORMAT_REGEX, '$1').replace(UNDERLINE_FORMAT_REGEX, '$1');
+    return text
+        .replace(HIGHLIGHT_FORMAT_REGEX, '$1')
+        .replace(UNDERLINE_FORMAT_REGEX, '$1')
+        .replace(SUPERSCRIPT_FORMAT_REGEX, '$1')
+        .replace(SUBSCRIPT_FORMAT_REGEX, '$1');
 }
 
 function createExplicitSelection(range: SelectionRange, updatedTextLength: number): ExplicitCursorSelection {
@@ -170,9 +203,14 @@ function createExplicitSelection(range: SelectionRange, updatedTextLength: numbe
           };
 }
 
-function clearMarkdownFormattingSelectionText(text: string): string {
-    const store = createPlaceholderStore(text);
-    let updatedText = applyLezerFormattingEdits(text, store);
+function clearSelectionFormattingText(
+    state: EditorState,
+    tree: Tree,
+    range: SelectionRange,
+    selectedText: string
+): string {
+    const store = createPlaceholderStore(selectedText);
+    let updatedText = applySyntaxTreeFormattingEdits(state, tree, range, selectedText, store);
 
     for (let pass = 0; pass < MAX_CLEARING_PASSES; pass += 1) {
         const nextText = stripMarkdownInlineFormatting(stripPairedHtmlFormattingTags(updatedText));
@@ -188,6 +226,13 @@ function clearMarkdownFormattingSelectionText(text: string): string {
 export function createClearFormattingCommand(view: EditorView): () => boolean {
     return () => {
         const state = view.state;
+        const nonEmptyRanges = state.selection.ranges.filter((range) => !range.empty);
+        if (nonEmptyRanges.length === 0) {
+            return false;
+        }
+
+        const maxSelectionEnd = Math.max(...nonEmptyRanges.map((range) => range.to));
+        const tree = getSyntaxTree(state, maxSelectionEnd);
         const changes: TextChange[] = [];
         const explicitSelectionsByIndex = new Map<number, ExplicitCursorSelection>();
 
@@ -197,7 +242,7 @@ export function createClearFormattingCommand(view: EditorView): () => boolean {
             }
 
             const selectedText = state.doc.sliceString(range.from, range.to);
-            const updatedText = clearMarkdownFormattingSelectionText(selectedText);
+            const updatedText = clearSelectionFormattingText(state, tree, range, selectedText);
             if (updatedText === selectedText) {
                 return;
             }

@@ -21,6 +21,26 @@ function runCommand(input: string): string {
     }
 }
 
+function runCommandOnSubstring(doc: string, substring: string): { changed: boolean; text: string } {
+    const from = doc.indexOf(substring);
+    if (from === -1) {
+        throw new Error(`Substring not found in document: ${substring}`);
+    }
+
+    const harness = createEditorHarness(doc, { rawInput: true });
+
+    try {
+        harness.view.dispatch({
+            selection: EditorSelection.range(from, from + substring.length),
+        });
+        const command = createClearFormattingCommand(harness.view);
+        const changed = command();
+        return { changed, text: harness.getText() };
+    } finally {
+        harness.destroy();
+    }
+}
+
 describe('createClearFormattingCommand', () => {
     test.each([
         {
@@ -85,14 +105,14 @@ describe('createClearFormattingCommand', () => {
         {
             name: 'preserves reference links, reference definitions, bare URLs, and footnotes',
             input: [
-                'Link to [Case Test][UpPeR] and ref [^1]',
-                'Visit https://example.com/++foo++',
+                'Link to [Case Test][UpPeR] and ref [^1] and [^2]',
+                'Visit https://example.com/++foo++ and approx ~10 to ~20',
                 '[^1]: Footnote1',
                 '[UpPeR]: https://example.com/++reference++',
             ].join('\n'),
             expected: [
-                'Link to [Case Test][UpPeR] and ref [^1]',
-                'Visit https://example.com/++foo++',
+                'Link to [Case Test][UpPeR] and ref [^1] and [^2]',
+                'Visit https://example.com/++foo++ and approx ~10 to ~20',
                 '[^1]: Footnote1',
                 '[UpPeR]: https://example.com/++reference++',
             ].join('\n'),
@@ -211,5 +231,90 @@ describe('createClearFormattingCommand', () => {
         } finally {
             harness.destroy();
         }
+    });
+
+    describe('partial selections using the live syntax tree', () => {
+        test('preserves selections inside a fenced code block', () => {
+            const doc = ['```ts', 'const a = **literal**;', 'const b = ==mark==;', '```'].join('\n');
+            const selected = ['const a = **literal**;', 'const b = ==mark==;'].join('\n');
+
+            const result = runCommandOnSubstring(doc, selected);
+
+            expect(result.changed).toBe(false);
+            expect(result.text).toBe(doc);
+        });
+
+        test('clears prose before a fenced code block while protecting selected lines inside it', () => {
+            const doc = ['**Before** text', '```ts', 'const a = **literal**;', '```'].join('\n');
+            const selected = ['**Before** text', '```ts', 'const a = **literal**;'].join('\n');
+
+            const result = runCommandOnSubstring(doc, selected);
+
+            expect(result.changed).toBe(true);
+            expect(result.text).toBe(['Before text', '```ts', 'const a = **literal**;', '```'].join('\n'));
+        });
+
+        test('preserves selections inside an indented code block', () => {
+            const doc = ['Intro', '', '    const x = ++value++; // **bold**'].join('\n');
+
+            const result = runCommandOnSubstring(doc, '++value++; // **bold**');
+
+            expect(result.changed).toBe(false);
+            expect(result.text).toBe(doc);
+        });
+
+        test('preserves selections inside inline code without including the backticks', () => {
+            const doc = 'Use `foo **bar** ==baz== ^2^ ~x~` here';
+
+            const insideResult = runCommandOnSubstring(doc, '**bar** ==baz== ^2^ ~x~');
+            expect(insideResult.changed).toBe(false);
+            expect(insideResult.text).toBe(doc);
+
+            const straddlingResult = runCommandOnSubstring(doc, '`foo **bar**');
+            expect(straddlingResult.changed).toBe(false);
+            expect(straddlingResult.text).toBe(doc);
+        });
+
+        test('preserves selections inside URLs', () => {
+            const linkDoc = 'See [Label](https://example.com/++foo++_bar_^2^~a~)';
+            const linkResult = runCommandOnSubstring(linkDoc, '++foo++_bar_^2^~a~');
+            expect(linkResult.changed).toBe(false);
+            expect(linkResult.text).toBe(linkDoc);
+
+            const bareUrlDoc = 'Visit https://example.com/++foo++_bar_';
+            const bareUrlResult = runCommandOnSubstring(bareUrlDoc, '++foo++_bar_');
+            expect(bareUrlResult.changed).toBe(false);
+            expect(bareUrlResult.text).toBe(bareUrlDoc);
+        });
+
+        test('does not strip opening or closing markers when a selection straddles a bold or strike span', () => {
+            const boldDoc = '**hello world**';
+
+            const openingSlice = runCommandOnSubstring(boldDoc, '**hello');
+            expect(openingSlice.changed).toBe(false);
+            expect(openingSlice.text).toBe(boldDoc);
+
+            const closingSlice = runCommandOnSubstring(boldDoc, 'world**');
+            expect(closingSlice.changed).toBe(false);
+            expect(closingSlice.text).toBe(boldDoc);
+
+            const strikeDoc = '~~hello~~';
+            const strikeOpeningSlice = runCommandOnSubstring(strikeDoc, '~~hello~');
+            expect(strikeOpeningSlice.changed).toBe(false);
+            expect(strikeOpeningSlice.text).toBe(strikeDoc);
+
+            const strikeClosingSlice = runCommandOnSubstring(strikeDoc, '~hello~~');
+            expect(strikeClosingSlice.changed).toBe(false);
+            expect(strikeClosingSlice.text).toBe(strikeDoc);
+        });
+
+        test('clears a fully selected inner italic span inside a surrounding bold span', () => {
+            const doc = '**hello _world_**';
+
+            const result = runCommandOnSubstring(doc, '_world_');
+
+            expect(result.changed).toBe(true);
+            expect(result.text).toBe('**hello world**');
+        });
     });
 });

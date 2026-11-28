@@ -35,13 +35,13 @@ describe('createClearFormattingCommand', () => {
         },
         {
             name: 'does not rewrite literal text that matches the old printable placeholder format',
-            input: '@@MDCLR0@@ [Link](https://example.com)',
-            expected: '@@MDCLR0@@ https://example.com',
+            input: '@@MDCLR0@@ `code` [Link](https://example.com)',
+            expected: '@@MDCLR0@@ code [Link](https://example.com)',
         },
         {
-            name: 'removes heading and blockquote markers without breaking table pipes',
+            name: 'removes heading and blockquote markers without breaking table pipes or links',
             input: ['> ## **Title**', '| **A** | [B](https://example.com/path) |'].join('\n'),
-            expected: ['Title', '| A | https://example.com/path |'].join('\n'),
+            expected: ['Title', '| A | [B](https://example.com/path) |'].join('\n'),
         },
         {
             name: 'removes numbered, nested, and task list markers',
@@ -49,49 +49,51 @@ describe('createClearFormattingCommand', () => {
             expected: ['Item', 'Sub-item', 'Task', 'Done'].join('\n'),
         },
         {
-            name: 'extracts external markdown and html image destinations while preserving Joplin resources',
+            name: 'preserves markdown links, images, and html images as-is',
             input: [
                 '[Joplin Cloud](https://joplinapp.org/plans/)',
                 '![External](https://example.com/image.png)',
-                '![Alt][external-image]',
+                '![**Alt**][external-image]',
                 `![Resource](${RESOURCE_ID})`,
                 '<img src="https://example.com/external.png" alt="External">',
                 `<img src="${RESOURCE_ID}" alt="Resource">`,
             ].join('\n'),
             expected: [
-                'https://joplinapp.org/plans/',
-                'https://example.com/image.png',
-                'Alt',
+                '[Joplin Cloud](https://joplinapp.org/plans/)',
+                '![External](https://example.com/image.png)',
+                '![**Alt**][external-image]',
                 `![Resource](${RESOURCE_ID})`,
-                'https://example.com/external.png',
+                '<img src="https://example.com/external.png" alt="External">',
                 `<img src="${RESOURCE_ID}" alt="Resource">`,
             ].join('\n'),
         },
         {
-            name: 'uses parser destinations for nested formatted links with titles and parentheses',
-            input: '**[Label](https://example.com/a_(b) "title")**',
-            expected: 'https://example.com/a_(b)',
+            name: 'clears formatting around and inside link labels while preserving destinations and titles',
+            input: [
+                '**[Label](https://example.com/a_(b) "title")**',
+                '[**Bold** ==Mark==](https://example.com/++foo++_bar_)',
+                '[**Case Test**][++UpPeR++]',
+            ].join('\n'),
+            expected: [
+                '[Label](https://example.com/a_(b) "title")',
+                '[Bold Mark](https://example.com/++foo++_bar_)',
+                '[Case Test][++UpPeR++]',
+            ].join('\n'),
         },
         {
-            name: 'removes reference-link and footnote syntax from selected text',
+            name: 'preserves reference links, reference definitions, bare URLs, and footnotes',
             input: [
                 'Link to [Case Test][UpPeR] and ref [^1]',
+                'Visit https://example.com/++foo++',
                 '[^1]: Footnote1',
-                '[UpPeR]: https://example.com/reference',
+                '[UpPeR]: https://example.com/++reference++',
             ].join('\n'),
-            expected: ['Link to Case Test and ref', 'Footnote1', 'https://example.com/reference'].join('\n'),
-        },
-        {
-            name: 'clears markdown syntax from footnote definition bodies',
-            input: ['[^1]: [link](https://example.com/footnote)', '[^2]: ![alt](https://example.com/image.png)'].join(
-                '\n'
-            ),
-            expected: ['https://example.com/footnote', 'https://example.com/image.png'].join('\n'),
-        },
-        {
-            name: 'preserves markdown-like text in footnote definition URLs',
-            input: '[^1]: https://example.com/++foo++',
-            expected: 'https://example.com/++foo++',
+            expected: [
+                'Link to [Case Test][UpPeR] and ref [^1]',
+                'Visit https://example.com/++foo++',
+                '[^1]: Footnote1',
+                '[UpPeR]: https://example.com/++reference++',
+            ].join('\n'),
         },
         {
             name: 'preserves table structure while clearing inline cell formatting',
@@ -100,12 +102,28 @@ describe('createClearFormattingCommand', () => {
                 '| --- | --- |',
                 '| `**Literal**` | ~~Done~~ |',
             ].join('\n'),
-            expected: ['| Name | https://example.com/a_(b) |', '| --- | --- |', '| **Literal** | Done |'].join('\n'),
+            expected: ['| Name | [Site](https://example.com/a_(b)) |', '| --- | --- |', '| **Literal** | Done |'].join(
+                '\n'
+            ),
         },
         {
             name: 'removes code markers while preserving literal markdown inside code content',
-            input: ['`**bold**`', '```ts', '**literal**', '[link](https://example.com)', '```'].join('\n'),
-            expected: ['**bold**', '**literal**', '[link](https://example.com)'].join('\n'),
+            input: [
+                '`**bold**`',
+                '```ts',
+                '> not a quote',
+                '# not a heading',
+                '**literal**',
+                '[link](https://example.com)',
+                '```',
+            ].join('\n'),
+            expected: [
+                '**bold**',
+                '> not a quote',
+                '# not a heading',
+                '**literal**',
+                '[link](https://example.com)',
+            ].join('\n'),
         },
         {
             name: 'preserves literal markdown inside inline and fenced code after other cleanup passes',
@@ -119,7 +137,7 @@ describe('createClearFormattingCommand', () => {
         },
         {
             name: 'removes GitHub alert marker lines and keeps custom titles',
-            input: ['> [!NOTE]', '> body', '> [!WARNING] Custom title', '> **bold** body'].join('\n'),
+            input: ['> [!NOTE]', '> body', '> [!WARNING] **Custom** title', '> **bold** body'].join('\n'),
             expected: ['', 'body', 'Custom title', 'bold body'].join('\n'),
         },
         {
@@ -166,12 +184,12 @@ describe('createClearFormattingCommand', () => {
             const command = createClearFormattingCommand(harness.view);
 
             expect(command()).toBe(true);
-            expect(harness.getText()).toBe(['Bold', '', 'https://example.com'].join('\n'));
+            expect(harness.getText()).toBe(['Bold', '', '[Label](https://example.com)'].join('\n'));
             expect(
                 harness.view.state.selection.ranges.map((range) =>
                     harness.view.state.doc.sliceString(range.from, range.to)
                 )
-            ).toEqual(['Bold', 'https://example.com']);
+            ).toEqual(['Bold', '[Label](https://example.com)']);
         } finally {
             harness.destroy();
         }

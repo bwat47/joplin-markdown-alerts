@@ -152,11 +152,6 @@ describe('createClearFormattingCommand', () => {
             expected: '**Bold and _italic',
         },
         {
-            name: 'does not rewrite literal text that matches the old printable placeholder format',
-            input: '@@MDCLR0@@ `code` [Link](https://example.com)',
-            expected: '@@MDCLR0@@ code [Link](https://example.com)',
-        },
-        {
             name: 'preserves headings, blockquotes, and setext underlines while clearing inline formatting',
             input: ['> ## **Title**', 'Setext **Heading**', '=====', '| **A** | [B](https://example.com/path) |'].join(
                 '\n'

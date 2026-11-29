@@ -88,7 +88,7 @@ The plugin adds toolbar buttons and Edit menu commands for:
 
 - Insert or Toggle alert
 - Insert or Toggle blockquote
-- Clear Inline formatting in selection
+- Clear inline formatting in selection
 
 ### Insert or Toggle alert
 
@@ -114,7 +114,7 @@ Behavior:
 - With no selection, convert the current paragraph or line into a blockquote
 - With a selection, convert the selected paragraphs or lines into blockquotes
 
-### Clear Inline formatting in selection
+### Clear inline formatting in selection
 
 Default shortcut: none
 

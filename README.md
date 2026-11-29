@@ -88,7 +88,6 @@ The plugin adds toolbar buttons and Edit menu commands for:
 
 - Insert or Toggle alert
 - Insert or Toggle blockquote
-- Clear inline formatting in selection
 
 ### Insert or Toggle alert
 
@@ -114,21 +113,9 @@ Behavior:
 - With no selection, convert the current paragraph or line into a blockquote
 - With a selection, convert the selected paragraphs or lines into blockquotes
 
-### Clear inline formatting in selection
-
-Default shortcut: none
-
-Behavior:
-
-- Works on the current non-empty selection ranges
-- Formatting spans that overlap the selection are removed entirely, including delimiters outside the selection
-- Removes inline Markdown formatting (`**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, `++underline++`, `^sup^`, `~sub~`, `` `code` ``) and paired inline HTML formatting tags
-- Clears inline formatting inside link labels while preserving links, reference links, images, and footnotes
-- Leaves document structure (headings, blockquotes, alerts, lists, task lists, tables, horizontal rules), code blocks, and math (`$...$`, `$$...$$`) untouched
-
 ![block formatting commands example](./images/block_commands.gif)
 
-## 4. Inline Formatting Commands
+## 3. Inline Formatting Commands
 
 Joplin supports various inline Markdown extensions, but the Markdown editor does not provide built-in commands for all of them. This plugin adds commands, toolbar buttons, and Edit menu entries for:
 
@@ -161,27 +148,17 @@ The commands behave similarly to joplin's standard inline formatting commands, a
 
 For full-line selections, the inline formatting commands are line-aware instead of blindly wrapping the whole block (preserving blank lines, code blocks, block markers, etc...):
 
-Examples:
+### Clear inline formatting in selection
 
-```markdown
-> - abc test
-```
+Default shortcut: none
 
-Highlight becomes:
+Behavior:
 
-```markdown
-> - ==abc test==
-```
-
-```markdown
-## Heading
-```
-
-Highlight becomes:
-
-```markdown
-## ==Heading==
-```
+- Works on the current non-empty selection ranges
+- Formatting spans that overlap the selection are removed entirely, including delimiters outside the selection
+- Removes inline Markdown formatting (`**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, `++underline++`, `^sup^`, `~sub~`, `` `code` ``) and paired inline HTML formatting tags
+- Clears inline formatting inside link labels while preserving links, reference links, images, and footnotes
+- Leaves document structure (headings, blockquotes, alerts, lists, task lists, tables, horizontal rules), code blocks, and math (`$...$`, `$$...$$`) untouched
 
 ![inline formatting commands example](./images/inline_commands.gif)
 

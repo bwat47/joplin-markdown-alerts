@@ -123,7 +123,7 @@ Behavior:
 - Works on the current non-empty selection ranges
 - Removes inline Markdown formatting (`**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, `++underline++`, `^sup^`, `~sub~`, `` `code` ``) and paired inline HTML formatting tags
 - Clears inline formatting inside link labels while preserving links, reference links, images, and footnotes
-- Leaves document structure (headings, blockquotes, alerts, lists, task lists, tables, horizontal rules) and code blocks untouched
+- Leaves document structure (headings, blockquotes, alerts, lists, task lists, tables, horizontal rules), code blocks, and math (`$...$`, `$$...$$`) untouched
 
 ![block formatting commands example](./images/block_commands.gif)
 

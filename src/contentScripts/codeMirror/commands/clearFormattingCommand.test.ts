@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { EditorSelection } from '@codemirror/state';
+import type { BlockContext, InlineContext, Line, MarkdownConfig } from '@lezer/markdown';
 
 import { createEditorHarness } from '../shared/testUtils';
 import { createClearFormattingCommand } from './clearFormattingCommand';
@@ -44,6 +45,95 @@ function runCommandOnSubstring(
             Math.max(selection.anchor, selection.head)
         );
         return { changed, text: harness.getText(), selectedText };
+    } finally {
+        harness.destroy();
+    }
+}
+
+const DOLLAR_SIGN_CHARCODE = 36;
+const BACKSLASH_CHARCODE = 92;
+// Matches a `$$` block-math opener, optionally inside a blockquote (`> $$`).
+const MATH_BLOCK_START_REGEX = /^(?:\s*>\s*)?\$\$/;
+// Matches a `$$` block-math closer at the end of a line.
+const MATH_BLOCK_END_REGEX = /\$\$\s*$/;
+
+/**
+ * Joplin's editor marks `$...$` as `InlineMath` and `$$...$$` as `BlockMath`. That grammar is
+ * app-internal, so tests approximate it here without the nested TeX parse.
+ *
+ * @see https://github.com/laurent22/joplin/blob/dev/packages/editor/CodeMirror/extensions/markdownMathExtension.ts
+ */
+const inlineMathConfig: MarkdownConfig = {
+    defineNodes: [{ name: 'InlineMath' }],
+    parseInline: [
+        {
+            name: 'InlineMath',
+            after: 'InlineCode',
+            parse(cx: InlineContext, current: number, pos: number): number {
+                const prevCharCode = pos - 1 >= 0 ? cx.char(pos - 1) : -1;
+                const nextCharCode = cx.char(pos + 1);
+                if (
+                    current !== DOLLAR_SIGN_CHARCODE ||
+                    prevCharCode === DOLLAR_SIGN_CHARCODE ||
+                    nextCharCode === DOLLAR_SIGN_CHARCODE ||
+                    /\s/.test(String.fromCharCode(nextCharCode))
+                ) {
+                    return -1;
+                }
+
+                const start = pos;
+                let escaped = false;
+                for (pos++; pos < cx.end && (escaped || cx.char(pos) !== DOLLAR_SIGN_CHARCODE); pos++) {
+                    escaped = !escaped && cx.char(pos) === BACKSLASH_CHARCODE;
+                }
+
+                if (pos === cx.end || /\s/.test(String.fromCharCode(cx.char(pos - 1)))) {
+                    return -1;
+                }
+
+                return cx.addElement(cx.elt('InlineMath', start, pos + 1));
+            },
+        },
+    ],
+};
+
+const blockMathConfig: MarkdownConfig = {
+    defineNodes: [{ name: 'BlockMath', block: true }],
+    parseBlock: [
+        {
+            name: 'BlockMath',
+            before: 'Blockquote',
+            parse(cx: BlockContext, line: Line): boolean {
+                const startMatch = MATH_BLOCK_START_REGEX.exec(line.text);
+                if (!startMatch) {
+                    return false;
+                }
+
+                const from = cx.lineStart + startMatch[0].length - 2;
+                let endsOnStartLine = MATH_BLOCK_END_REGEX.test(line.text.slice(startMatch[0].length));
+                while (!endsOnStartLine && cx.nextLine()) {
+                    endsOnStartLine = MATH_BLOCK_END_REGEX.test(line.text);
+                }
+
+                cx.addElement(cx.elt('BlockMath', from, cx.lineStart + line.text.length));
+                cx.nextLine();
+                return true;
+            },
+            endLeaf: (_cx, line) => MATH_BLOCK_START_REGEX.test(line.text),
+        },
+    ],
+};
+
+function runCommandWithMath(input: string): string {
+    const harness = createEditorHarness(input, {
+        rawInput: true,
+        markdownExtensions: [inlineMathConfig, blockMathConfig],
+    });
+
+    try {
+        harness.view.dispatch({ selection: EditorSelection.range(0, input.length) });
+        createClearFormattingCommand(harness.view)();
+        return harness.getText();
     } finally {
         harness.destroy();
     }
@@ -391,6 +481,33 @@ describe('createClearFormattingCommand', () => {
 
             expect(result.changed).toBe(true);
             expect(result.text).toBe(`${filler}foo bar\n${'word\n'.repeat(2000)}qux end`);
+        });
+    });
+
+    describe('math', () => {
+        test.each([
+            {
+                name: 'preserves superscript and subscript syntax inside inline math',
+                input: '$x^2^ = y~i~$ and ^sup^ ~sub~',
+                expected: '$x^2^ = y~i~$ and sup sub',
+            },
+            {
+                name: 'preserves emphasis, highlight, and html-like syntax inside inline math',
+                input: '**bold** $a*b*c + ==d== + <b>e</b>$ ==hi==',
+                expected: 'bold $a*b*c + ==d== + <b>e</b>$ hi',
+            },
+            {
+                name: 'preserves block math content while clearing surrounding prose',
+                input: ['**Before**', '', '$$', 'x^2^ + y~i~ + a*b*c', '$$', '', '==After=='].join('\n'),
+                expected: ['Before', '', '$$', 'x^2^ + y~i~ + a*b*c', '$$', '', 'After'].join('\n'),
+            },
+            {
+                name: 'preserves single-line block math',
+                input: '$$ x^2^ + y~i~ $$',
+                expected: '$$ x^2^ + y~i~ $$',
+            },
+        ])('$name', ({ input, expected }) => {
+            expect(runCommandWithMath(input)).toBe(expected);
         });
     });
 });

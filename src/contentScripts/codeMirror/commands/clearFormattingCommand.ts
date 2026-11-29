@@ -37,7 +37,17 @@ const INLINE_FORMAT_CONTAINER_NAMES = new Set([
     'Subscript',
 ]);
 const INLINE_MARK_NODE_NAMES = new Set(['EmphasisMark', 'StrikethroughMark', 'SuperscriptMark', 'SubscriptMark']);
-const PROTECTED_NODE_NAMES = new Set(['FencedCode', 'CodeBlock', 'HeaderMark', 'Image', 'URL', 'LinkLabel']);
+// `InlineMath` (`$...$`) and `BlockMath` (`$$...$$`) come from Joplin's editor grammar; their content is TeX, where `^`, `~`, and `*` are not formatting.
+const PROTECTED_NODE_NAMES = new Set([
+    'FencedCode',
+    'CodeBlock',
+    'HeaderMark',
+    'Image',
+    'URL',
+    'LinkLabel',
+    'InlineMath',
+    'BlockMath',
+]);
 const NON_HTML_NODE_NAMES = new Set([INLINE_CODE_NODE_NAME, ...PROTECTED_NODE_NAMES]);
 const NON_MARKDOWN_INLINE_NODE_NAMES = new Set([...NON_HTML_NODE_NAMES, 'HTMLTag', 'HTMLBlock', 'QuoteMark']);
 

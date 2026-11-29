@@ -21,7 +21,10 @@ function runCommand(input: string): string {
     }
 }
 
-function runCommandOnSubstring(doc: string, substring: string): { changed: boolean; text: string } {
+function runCommandOnSubstring(
+    doc: string,
+    substring: string
+): { changed: boolean; text: string; selectedText: string } {
     const from = doc.indexOf(substring);
     if (from === -1) {
         throw new Error(`Substring not found in document: ${substring}`);
@@ -35,7 +38,12 @@ function runCommandOnSubstring(doc: string, substring: string): { changed: boole
         });
         const command = createClearFormattingCommand(harness.view);
         const changed = command();
-        return { changed, text: harness.getText() };
+        const selection = harness.getSelection();
+        const selectedText = harness.view.state.doc.sliceString(
+            Math.min(selection.anchor, selection.head),
+            Math.max(selection.anchor, selection.head)
+        );
+        return { changed, text: harness.getText(), selectedText };
     } finally {
         harness.destroy();
     }
@@ -156,9 +164,9 @@ describe('createClearFormattingCommand', () => {
             ].join('\n'),
         },
         {
-            name: 'removes supported html formatting tags',
-            input: '<sup>Sup</sup> <sub>Sub</sub> <strong>Bold</strong> <em>Italic</em>',
-            expected: 'Sup Sub Bold Italic',
+            name: 'removes supported html formatting tags including nested tags and formatted attributes',
+            input: '<sup>Sup</sup> <sub>Sub</sub> <strong>Bold</strong> <em>Italic</em> <span><span>Nested</span></span> <span data-x="==y==">==Text==</span>',
+            expected: 'Sup Sub Bold Italic Nested Text',
         },
         {
             name: 'preserves GitHub alert markers while clearing inline formatting in alert content',
@@ -263,19 +271,7 @@ describe('createClearFormattingCommand', () => {
             expect(result.text).toBe(doc);
         });
 
-        test('preserves selections inside inline code without including the backticks', () => {
-            const doc = 'Use `foo **bar** ==baz== ^2^ ~x~` here';
-
-            const insideResult = runCommandOnSubstring(doc, '**bar** ==baz== ^2^ ~x~');
-            expect(insideResult.changed).toBe(false);
-            expect(insideResult.text).toBe(doc);
-
-            const straddlingResult = runCommandOnSubstring(doc, '`foo **bar**');
-            expect(straddlingResult.changed).toBe(false);
-            expect(straddlingResult.text).toBe(doc);
-        });
-
-        test('preserves selections inside URLs', () => {
+        test('preserves selections inside URLs and images', () => {
             const linkDoc = 'See [Label](https://example.com/++foo++_bar_^2^~a~)';
             const linkResult = runCommandOnSubstring(linkDoc, '++foo++_bar_^2^~a~');
             expect(linkResult.changed).toBe(false);
@@ -285,36 +281,102 @@ describe('createClearFormattingCommand', () => {
             const bareUrlResult = runCommandOnSubstring(bareUrlDoc, '++foo++_bar_');
             expect(bareUrlResult.changed).toBe(false);
             expect(bareUrlResult.text).toBe(bareUrlDoc);
+
+            const imageDoc = '![**Alt**](https://example.com/image.png)';
+            const imageResult = runCommandOnSubstring(imageDoc, '**Alt**');
+            expect(imageResult.changed).toBe(false);
+            expect(imageResult.text).toBe(imageDoc);
         });
 
-        test('does not strip opening or closing markers when a selection straddles a bold or strike span', () => {
+        test('removes surrounding inline code backticks while preserving literal code content on partial selections', () => {
+            const doc = 'Use `foo **bar** ==baz== ^2^ ~x~` here';
+
+            const insideResult = runCommandOnSubstring(doc, '**bar** ==baz== ^2^ ~x~');
+            expect(insideResult.changed).toBe(true);
+            expect(insideResult.text).toBe('Use foo **bar** ==baz== ^2^ ~x~ here');
+            expect(insideResult.selectedText).toBe('**bar** ==baz== ^2^ ~x~');
+
+            const straddlingResult = runCommandOnSubstring(doc, '`foo **bar**');
+            expect(straddlingResult.changed).toBe(true);
+            expect(straddlingResult.text).toBe('Use foo **bar** ==baz== ^2^ ~x~ here');
+            expect(straddlingResult.selectedText).toBe('foo **bar**');
+        });
+
+        test('extends and clears bold, strike, highlight, and html spans overlapped by a partial selection', () => {
             const boldDoc = '**hello world**';
 
+            const insideBold = runCommandOnSubstring(boldDoc, 'hello');
+            expect(insideBold.changed).toBe(true);
+            expect(insideBold.text).toBe('hello world');
+            expect(insideBold.selectedText).toBe('hello');
+
             const openingSlice = runCommandOnSubstring(boldDoc, '**hello');
-            expect(openingSlice.changed).toBe(false);
-            expect(openingSlice.text).toBe(boldDoc);
+            expect(openingSlice.changed).toBe(true);
+            expect(openingSlice.text).toBe('hello world');
+            expect(openingSlice.selectedText).toBe('hello');
 
             const closingSlice = runCommandOnSubstring(boldDoc, 'world**');
-            expect(closingSlice.changed).toBe(false);
-            expect(closingSlice.text).toBe(boldDoc);
+            expect(closingSlice.changed).toBe(true);
+            expect(closingSlice.text).toBe('hello world');
+            expect(closingSlice.selectedText).toBe('world');
 
-            const strikeDoc = '~~hello~~';
-            const strikeOpeningSlice = runCommandOnSubstring(strikeDoc, '~~hello~');
-            expect(strikeOpeningSlice.changed).toBe(false);
-            expect(strikeOpeningSlice.text).toBe(strikeDoc);
+            const strikeDoc = 'Test ~~ABC~~';
+            const strikeSlice = runCommandOnSubstring(strikeDoc, 'Test ~~AB');
+            expect(strikeSlice.changed).toBe(true);
+            expect(strikeSlice.text).toBe('Test ABC');
+            expect(strikeSlice.selectedText).toBe('Test AB');
 
-            const strikeClosingSlice = runCommandOnSubstring(strikeDoc, '~hello~~');
-            expect(strikeClosingSlice.changed).toBe(false);
-            expect(strikeClosingSlice.text).toBe(strikeDoc);
+            const highlightDoc = 'open `==` and ==source== note';
+            const highlightSlice = runCommandOnSubstring(highlightDoc, 'source');
+            expect(highlightSlice.changed).toBe(true);
+            expect(highlightSlice.text).toBe('open `==` and source note');
+            expect(highlightSlice.selectedText).toBe('source');
+
+            const htmlDoc = 'open <strong>source</strong> note';
+            const htmlSlice = runCommandOnSubstring(htmlDoc, 'source');
+            expect(htmlSlice.changed).toBe(true);
+            expect(htmlSlice.text).toBe('open source note');
+            expect(htmlSlice.selectedText).toBe('source');
         });
 
-        test('clears a fully selected inner italic span inside a surrounding bold span', () => {
-            const doc = '**hello _world_**';
+        test('clears only overlapped spans in nested formatting without clearing untouched inner siblings', () => {
+            const nestedInnerResult = runCommandOnSubstring('**hello _world_**', '_world_');
+            expect(nestedInnerResult.changed).toBe(true);
+            expect(nestedInnerResult.text).toBe('hello world');
+            expect(nestedInnerResult.selectedText).toBe('world');
 
-            const result = runCommandOnSubstring(doc, '_world_');
+            const outerOnlyBoldResult = runCommandOnSubstring('**hello _world_ foo**', 'hello');
+            expect(outerOnlyBoldResult.changed).toBe(true);
+            expect(outerOnlyBoldResult.text).toBe('hello _world_ foo');
+            expect(outerOnlyBoldResult.selectedText).toBe('hello');
 
-            expect(result.changed).toBe(true);
-            expect(result.text).toBe('**hello world**');
+            const outerOnlyHighlightResult = runCommandOnSubstring('==foo **bar** baz==', 'foo');
+            expect(outerOnlyHighlightResult.changed).toBe(true);
+            expect(outerOnlyHighlightResult.text).toBe('foo **bar** baz');
+            expect(outerOnlyHighlightResult.selectedText).toBe('foo');
+        });
+
+        test('deduplicates deletions when multiple selections overlap the same formatted span', () => {
+            const doc = '**hello world**';
+            const harness = createEditorHarness(doc, { rawInput: true });
+
+            try {
+                harness.view.dispatch({
+                    selection: EditorSelection.create([EditorSelection.range(2, 7), EditorSelection.range(8, 13)]),
+                });
+
+                const command = createClearFormattingCommand(harness.view);
+
+                expect(command()).toBe(true);
+                expect(harness.getText()).toBe('hello world');
+                expect(
+                    harness.view.state.selection.ranges.map((range) =>
+                        harness.view.state.doc.sliceString(range.from, range.to)
+                    )
+                ).toEqual(['hello', 'world']);
+            } finally {
+                harness.destroy();
+            }
         });
     });
 });

@@ -2,65 +2,45 @@ import type { EditorState, SelectionRange } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common';
 
-import type { TextChange } from '../shared/commandRangeUtils';
-import { dispatchChangesWithSelections, type ExplicitCursorSelection } from '../shared/commandSelectionUtils';
+import { rangesOverlap, type TextChange, type TextRange } from '../shared/commandRangeUtils';
+import { dispatchChangesWithSelections } from '../shared/commandSelectionUtils';
 import { getSyntaxTree } from '../shared/syntaxTreeUtils';
 
-type PlaceholderStore = {
-    create: (value: string) => string;
-    restore: (text: string) => string;
+type InlineRegexRule = {
+    regex: RegExp;
+    delimiterLength: number;
 };
 
-const PLACEHOLDER_SENTINEL = '\u0000';
-const PLACEHOLDER_LABEL = 'MDCLR';
-const HIGHLIGHT_FORMAT_REGEX = /==(?=\S)([^\n]*?\S)==/g;
-const UNDERLINE_FORMAT_REGEX = /\+\+(?=\S)([^\n]*?\S)\+\+/g;
-// Disallow whitespace and `[` before opening `^` so footnotes like `[^1] and [^2]` are never matched.
-const SUPERSCRIPT_FORMAT_REGEX = /(?<!\[)\^([^\s^]+)\^/g;
-// Require single `~` delimiters with no whitespace so `~~strike~~` and `~10 to ~20` are not matched.
-const SUBSCRIPT_FORMAT_REGEX = /(?<!~)~([^\s~]+)~(?!~)/g;
+const PARAGRAPH_NODE_NAME = 'Paragraph';
+const INLINE_CODE_NODE_NAME = 'InlineCode';
+const CODE_MARK_NODE_NAME = 'CodeMark';
+const MASK_CHAR = '\u0000';
+const NON_NEWLINE_CHAR_REGEX = /[^\n]/g;
+
+const INLINE_REGEX_RULES: readonly InlineRegexRule[] = [
+    { regex: /==(?=\S)([^\n]*?\S)==/g, delimiterLength: 2 },
+    { regex: /\+\+(?=\S)([^\n]*?\S)\+\+/g, delimiterLength: 2 },
+    // Disallow whitespace and `[` before opening `^` so footnotes like `[^1] and [^2]` are never matched.
+    { regex: /(?<!\[)\^([^\s^]+)\^/g, delimiterLength: 1 },
+    // Require single `~` delimiters with no whitespace so `~~strike~~` and `~10 to ~20` are not matched.
+    { regex: /(?<!~)~([^\s~]+)~(?!~)/g, delimiterLength: 1 },
+];
+
 const HTML_FORMATTING_TAGS = ['sup', 'sub', 'u', 's', 'strong', 'b', 'em', 'i', 'mark', 'del', 'strike', 'ins', 'span'];
-const HTML_FORMATTING_TAG_REGEXES = HTML_FORMATTING_TAGS.map(
-    (tagName) => new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'gi')
-);
-const MAX_CLEARING_PASSES = 10;
+const HTML_FORMATTING_TAG_TOKEN_REGEX = new RegExp(`<(\\/?)(${HTML_FORMATTING_TAGS.join('|')})\\b[^>]*>`, 'gi');
+const INLINE_FORMAT_CONTAINER_NAMES = new Set([
+    'Emphasis',
+    'StrongEmphasis',
+    'Strikethrough',
+    'Superscript',
+    'Subscript',
+]);
 const INLINE_MARK_NODE_NAMES = new Set(['EmphasisMark', 'StrikethroughMark', 'SuperscriptMark', 'SubscriptMark']);
 const PROTECTED_NODE_NAMES = new Set(['FencedCode', 'CodeBlock', 'HeaderMark', 'Image', 'URL', 'LinkLabel']);
+const NON_HTML_NODE_NAMES = new Set([INLINE_CODE_NODE_NAME, ...PROTECTED_NODE_NAMES]);
+const NON_MARKDOWN_INLINE_NODE_NAMES = new Set([...NON_HTML_NODE_NAMES, 'HTMLTag', 'HTMLBlock', 'QuoteMark']);
 
-function escapeRegex(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function createPlaceholderStore(sourceText: string): PlaceholderStore {
-    const values: string[] = [];
-    let nonce = 0;
-    let placeholderPrefix = `${PLACEHOLDER_SENTINEL}${PLACEHOLDER_LABEL}${nonce}${PLACEHOLDER_SENTINEL}`;
-
-    while (sourceText.includes(placeholderPrefix)) {
-        nonce += 1;
-        placeholderPrefix = `${PLACEHOLDER_SENTINEL}${PLACEHOLDER_LABEL}${nonce}${PLACEHOLDER_SENTINEL}`;
-    }
-
-    const placeholderPattern = new RegExp(
-        `${escapeRegex(placeholderPrefix)}(\\d+)${escapeRegex(PLACEHOLDER_SENTINEL)}`,
-        'g'
-    );
-
-    return {
-        create: (value: string) => {
-            const placeholder = `${placeholderPrefix}${values.length}${PLACEHOLDER_SENTINEL}`;
-            values.push(value);
-            return placeholder;
-        },
-        restore: (text: string) =>
-            text.replace(placeholderPattern, (match, indexText) => {
-                const index = Number(indexText);
-                return Number.isInteger(index) && values[index] !== undefined ? values[index] : match;
-            }),
-    };
-}
-
-function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
+function findChildNodes(node: SyntaxNode, predicate: (name: string) => boolean): SyntaxNode[] {
     const nodes: SyntaxNode[] = [];
     const cursor = node.cursor();
     if (!cursor.firstChild()) {
@@ -68,7 +48,7 @@ function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
     }
 
     do {
-        if (cursor.name === name) {
+        if (predicate(cursor.name)) {
             nodes.push(cursor.node);
         }
     } while (cursor.nextSibling());
@@ -76,53 +56,87 @@ function findChildNodes(node: SyntaxNode, name: string): SyntaxNode[] {
     return nodes;
 }
 
-function getInlineCodeContent(state: EditorState, node: SyntaxNode): string {
-    const codeMarks = findChildNodes(node, 'CodeMark');
-    const firstCodeMark = codeMarks[0];
-    const lastCodeMark = codeMarks[codeMarks.length - 1];
-    if (codeMarks.length >= 2 && firstCodeMark && lastCodeMark) {
-        return state.doc.sliceString(firstCodeMark.to, lastCodeMark.from);
+function findEnclosingParagraph(tree: Tree, position: number, side: -1 | 1): SyntaxNode | null {
+    let node: SyntaxNode | null = tree.resolveInner(position, side);
+
+    while (node) {
+        if (node.name === PARAGRAPH_NODE_NAME) {
+            return node;
+        }
+        node = node.parent;
     }
 
-    return state.doc.sliceString(node.from, node.to);
+    return null;
 }
 
-function applyTextEdits(text: string, edits: TextChange[]): string {
-    let updatedText = text;
-
-    // Edits come from disjoint AST nodes visited left-to-right, so applying in reverse keeps offsets valid.
-    for (const edit of [...edits].reverse()) {
-        updatedText = `${updatedText.slice(0, edit.from)}${edit.insert}${updatedText.slice(edit.to)}`;
-    }
-
-    return updatedText;
-}
-
-function createProtectedRangeEdit(
-    selectedText: string,
-    range: SelectionRange,
-    node: SyntaxNodeRef,
-    store: PlaceholderStore
-): TextChange {
-    const from = Math.max(node.from, range.from) - range.from;
-    const to = Math.min(node.to, range.to) - range.from;
+function getInlineScopeRange(state: EditorState, tree: Tree, range: SelectionRange): TextRange {
+    const startParagraph = findEnclosingParagraph(tree, range.from, 1);
+    const endParagraph = findEnclosingParagraph(tree, range.to, -1);
+    const startLine = state.doc.lineAt(range.from);
+    const endLine = state.doc.lineAt(range.to);
 
     return {
-        from,
-        to,
-        insert: store.create(selectedText.slice(from, to)),
+        from: Math.min(startLine.from, startParagraph?.from ?? startLine.from),
+        to: Math.max(endLine.to, endParagraph?.to ?? endLine.to),
     };
 }
 
-function applySyntaxTreeFormattingEdits(
-    state: EditorState,
-    tree: Tree,
-    range: SelectionRange,
-    selectedText: string,
-    store: PlaceholderStore
-): string {
-    const edits: TextChange[] = [];
+function collectExcludedRanges(tree: Tree, scope: TextRange, excludedNodeNames: ReadonlySet<string>): TextRange[] {
+    const ranges: TextRange[] = [];
 
+    tree.iterate({
+        from: scope.from,
+        to: scope.to,
+        enter: (node: SyntaxNodeRef) => {
+            if (node.to <= scope.from || node.from >= scope.to) {
+                return false;
+            }
+
+            if (!excludedNodeNames.has(node.name)) {
+                return true;
+            }
+
+            const from = Math.max(node.from, scope.from) - scope.from;
+            const to = Math.min(node.to, scope.to) - scope.from;
+            if (from < to) {
+                ranges.push({ from, to });
+            }
+            return false;
+        },
+    });
+
+    return ranges;
+}
+
+function maskRanges(text: string, ranges: readonly TextRange[]): string {
+    if (ranges.length === 0) {
+        return text;
+    }
+
+    const sortedRanges = [...ranges].sort((a, b) => a.from - b.from);
+    const parts: string[] = [];
+    let cursor = 0;
+
+    for (const range of sortedRanges) {
+        const from = Math.max(cursor, range.from);
+        const to = Math.max(from, Math.min(text.length, range.to));
+        if (from > cursor) {
+            parts.push(text.slice(cursor, from));
+        }
+        if (to > from) {
+            parts.push(text.slice(from, to).replace(NON_NEWLINE_CHAR_REGEX, MASK_CHAR));
+        }
+        cursor = to;
+    }
+
+    if (cursor < text.length) {
+        parts.push(text.slice(cursor));
+    }
+
+    return parts.join('');
+}
+
+function collectSyntaxTreeDeletions(tree: Tree, range: SelectionRange, deletions: TextRange[]): void {
     tree.iterate({
         from: range.from,
         to: range.to,
@@ -131,96 +145,129 @@ function applySyntaxTreeFormattingEdits(
                 return false;
             }
 
-            if (node.name === 'InlineCode') {
-                if (node.from >= range.from && node.to <= range.to) {
-                    edits.push({
-                        from: node.from - range.from,
-                        to: node.to - range.from,
-                        insert: store.create(getInlineCodeContent(state, node.node)),
-                    });
-                } else {
-                    edits.push(createProtectedRangeEdit(selectedText, range, node, store));
+            if (PROTECTED_NODE_NAMES.has(node.name)) {
+                return false;
+            }
+
+            if (node.name === INLINE_CODE_NODE_NAME) {
+                const codeMarks = findChildNodes(node.node, (name) => name === CODE_MARK_NODE_NAME);
+                const firstMark = codeMarks[0];
+                const lastMark = codeMarks[codeMarks.length - 1];
+                if (codeMarks.length >= 2 && firstMark && lastMark) {
+                    deletions.push({ from: firstMark.from, to: firstMark.to });
+                    deletions.push({ from: lastMark.from, to: lastMark.to });
                 }
                 return false;
             }
 
-            if (PROTECTED_NODE_NAMES.has(node.name)) {
-                edits.push(createProtectedRangeEdit(selectedText, range, node, store));
-                return false;
-            }
-
-            if (INLINE_MARK_NODE_NAMES.has(node.name)) {
-                const parent = node.node.parent;
-                if (parent && parent.from >= range.from && parent.to <= range.to) {
-                    edits.push({
-                        from: node.from - range.from,
-                        to: node.to - range.from,
-                        insert: '',
-                    });
+            if (INLINE_FORMAT_CONTAINER_NAMES.has(node.name)) {
+                const marks = findChildNodes(node.node, (name) => INLINE_MARK_NODE_NAMES.has(name));
+                for (const mark of marks) {
+                    deletions.push({ from: mark.from, to: mark.to });
                 }
             }
 
             return true;
         },
     });
-
-    return applyTextEdits(selectedText, edits);
 }
 
-function stripPairedHtmlFormattingTags(text: string): string {
-    let updatedText = text;
-
-    for (const regex of HTML_FORMATTING_TAG_REGEXES) {
-        updatedText = updatedText.replace(regex, '$1');
+function pushOpenHtmlTag(openTagsByName: Map<string, TextRange[]>, tagName: string, tokenRange: TextRange): void {
+    const stack = openTagsByName.get(tagName);
+    if (stack) {
+        stack.push(tokenRange);
+        return;
     }
 
-    return updatedText;
+    openTagsByName.set(tagName, [tokenRange]);
 }
 
-function stripMarkdownInlineFormatting(text: string): string {
-    return text
-        .replace(HIGHLIGHT_FORMAT_REGEX, '$1')
-        .replace(UNDERLINE_FORMAT_REGEX, '$1')
-        .replace(SUPERSCRIPT_FORMAT_REGEX, '$1')
-        .replace(SUBSCRIPT_FORMAT_REGEX, '$1');
-}
-
-function createExplicitSelection(range: SelectionRange, updatedTextLength: number): ExplicitCursorSelection {
-    const selectionStartsAtRangeStart = range.anchor <= range.head;
-
-    return selectionStartsAtRangeStart
-        ? {
-              anchorBasePos: range.from,
-              anchorOffset: 0,
-              headBasePos: range.from,
-              headOffset: updatedTextLength,
-          }
-        : {
-              anchorBasePos: range.from,
-              anchorOffset: updatedTextLength,
-              headBasePos: range.from,
-              headOffset: 0,
-          };
-}
-
-function clearSelectionFormattingText(
-    state: EditorState,
-    tree: Tree,
+function collectPairedHtmlTagDeletions(
+    maskedText: string,
+    scopeFrom: number,
     range: SelectionRange,
-    selectedText: string
-): string {
-    const store = createPlaceholderStore(selectedText);
-    let updatedText = applySyntaxTreeFormattingEdits(state, tree, range, selectedText, store);
+    deletions: TextRange[]
+): void {
+    const openTagsByName = new Map<string, TextRange[]>();
 
-    for (let pass = 0; pass < MAX_CLEARING_PASSES; pass += 1) {
-        const nextText = stripMarkdownInlineFormatting(stripPairedHtmlFormattingTags(updatedText));
-        if (nextText === updatedText) {
-            break;
+    for (const match of maskedText.matchAll(HTML_FORMATTING_TAG_TOKEN_REGEX)) {
+        const tokenText = match[0];
+        const tagName = match[2]?.toLowerCase();
+        if (!tagName) {
+            continue;
         }
-        updatedText = nextText;
+
+        const tokenRange: TextRange = {
+            from: scopeFrom + match.index,
+            to: scopeFrom + match.index + tokenText.length,
+        };
+
+        if (match[1] !== '/') {
+            if (!tokenText.endsWith('/>')) {
+                pushOpenHtmlTag(openTagsByName, tagName, tokenRange);
+            }
+            continue;
+        }
+
+        const openRange = openTagsByName.get(tagName)?.pop();
+        if (openRange && rangesOverlap({ from: openRange.from, to: tokenRange.to }, range)) {
+            deletions.push(openRange, tokenRange);
+        }
+    }
+}
+
+function collectMarkdownRegexDeletions(
+    maskedText: string,
+    scopeFrom: number,
+    range: SelectionRange,
+    deletions: TextRange[]
+): void {
+    for (const { regex, delimiterLength } of INLINE_REGEX_RULES) {
+        for (const match of maskedText.matchAll(regex)) {
+            const spanFrom = scopeFrom + match.index;
+            const spanTo = spanFrom + match[0].length;
+            if (!rangesOverlap({ from: spanFrom, to: spanTo }, range)) {
+                continue;
+            }
+
+            deletions.push(
+                { from: spanFrom, to: spanFrom + delimiterLength },
+                { from: spanTo - delimiterLength, to: spanTo }
+            );
+        }
+    }
+}
+
+function collectRangeDeletions(state: EditorState, tree: Tree, range: SelectionRange, deletions: TextRange[]): void {
+    collectSyntaxTreeDeletions(tree, range, deletions);
+
+    const scope = getInlineScopeRange(state, tree, range);
+    const scopeText = state.doc.sliceString(scope.from, scope.to);
+    const htmlMaskedText = maskRanges(scopeText, collectExcludedRanges(tree, scope, NON_HTML_NODE_NAMES));
+    const markdownMaskedText = maskRanges(
+        scopeText,
+        collectExcludedRanges(tree, scope, NON_MARKDOWN_INLINE_NODE_NAMES)
+    );
+
+    collectPairedHtmlTagDeletions(htmlMaskedText, scope.from, range, deletions);
+    collectMarkdownRegexDeletions(markdownMaskedText, scope.from, range, deletions);
+}
+
+function deduplicateNonOverlappingDeletions(deletions: readonly TextRange[]): TextChange[] {
+    const sorted = [...deletions].sort((a, b) => (a.from === b.from ? b.to - a.to : a.from - b.from));
+    const changes: TextChange[] = [];
+    let lastTo = -1;
+
+    for (const deletion of sorted) {
+        if (deletion.from >= deletion.to || deletion.from < lastTo) {
+            continue;
+        }
+
+        changes.push({ from: deletion.from, to: deletion.to, insert: '' });
+        lastTo = deletion.to;
     }
 
-    return store.restore(updatedText);
+    return changes;
 }
 
 export function createClearFormattingCommand(view: EditorView): () => boolean {
@@ -233,33 +280,18 @@ export function createClearFormattingCommand(view: EditorView): () => boolean {
 
         const maxSelectionEnd = Math.max(...nonEmptyRanges.map((range) => range.to));
         const tree = getSyntaxTree(state, maxSelectionEnd);
-        const changes: TextChange[] = [];
-        const explicitSelectionsByIndex = new Map<number, ExplicitCursorSelection>();
+        const deletions: TextRange[] = [];
 
-        state.selection.ranges.forEach((range, index) => {
-            if (range.empty) {
-                return;
-            }
+        for (const range of nonEmptyRanges) {
+            collectRangeDeletions(state, tree, range, deletions);
+        }
 
-            const selectedText = state.doc.sliceString(range.from, range.to);
-            const updatedText = clearSelectionFormattingText(state, tree, range, selectedText);
-            if (updatedText === selectedText) {
-                return;
-            }
-
-            changes.push({
-                from: range.from,
-                to: range.to,
-                insert: updatedText,
-            });
-            explicitSelectionsByIndex.set(index, createExplicitSelection(range, updatedText.length));
-        });
-
+        const changes = deduplicateNonOverlappingDeletions(deletions);
         if (changes.length === 0) {
             return false;
         }
 
-        dispatchChangesWithSelections(view, changes, explicitSelectionsByIndex);
+        dispatchChangesWithSelections(view, changes);
         view.focus();
         return true;
     };

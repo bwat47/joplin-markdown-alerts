@@ -17,13 +17,14 @@ const CODE_MARK_NODE_NAME = 'CodeMark';
 const MASK_CHAR = '\u0000';
 const NON_NEWLINE_CHAR_REGEX = /[^\n]/g;
 
+// Every rule skips backslash-escaped delimiters (`(?<!\\)`), so `\==text==` and `==text\==` are left untouched.
 const INLINE_REGEX_RULES: readonly InlineRegexRule[] = [
-    { regex: /==(?=\S)([^\n]*?\S)==/g, delimiterLength: 2 },
-    { regex: /\+\+(?=\S)([^\n]*?\S)\+\+/g, delimiterLength: 2 },
+    { regex: /(?<!\\)==(?=\S)([^\n]*?\S)(?<!\\)==/g, delimiterLength: 2 },
+    { regex: /(?<!\\)\+\+(?=\S)([^\n]*?\S)(?<!\\)\+\+/g, delimiterLength: 2 },
     // Disallow whitespace and `[` before opening `^` so footnotes like `[^1] and [^2]` are never matched.
-    { regex: /(?<!\[)\^([^\s^]+)\^/g, delimiterLength: 1 },
+    { regex: /(?<![[\\])\^([^\s^]+)(?<!\\)\^/g, delimiterLength: 1 },
     // Require single `~` delimiters with no whitespace so `~~strike~~` and `~10 to ~20` are not matched.
-    { regex: /(?<!~)~([^\s~]+)~(?!~)/g, delimiterLength: 1 },
+    { regex: /(?<![~\\])~([^\s~]+)(?<!\\)~(?!~)/g, delimiterLength: 1 },
 ];
 
 const HTML_FORMATTING_TAGS = ['sup', 'sub', 'u', 's', 'strong', 'b', 'em', 'i', 'mark', 'del', 'strike', 'ins', 'span'];

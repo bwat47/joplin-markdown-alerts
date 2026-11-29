@@ -178,6 +178,11 @@ describe('createClearFormattingCommand', () => {
             input: ['***', '* * *', '---', '- - -', '___', '_ _ _', '> ---', '> * * *'].join('\n'),
             expected: ['***', '* * *', '---', '- - -', '___', '_ _ _', '> ---', '> * * *'].join('\n'),
         },
+        {
+            name: 'leaves backslash-escaped highlight, underline, superscript, and subscript delimiters untouched',
+            input: '\\==a== \\++b++ \\^c^ \\~d~ ==e\\== ^f\\^',
+            expected: '\\==a== \\++b++ \\^c^ \\~d~ ==e\\== ^f\\^',
+        },
     ])('$name', ({ input, expected }) => {
         expect(runCommand(input)).toBe(expected);
     });
@@ -377,6 +382,15 @@ describe('createClearFormattingCommand', () => {
             } finally {
                 harness.destroy();
             }
+        });
+
+        test('clears a span whose closing delimiter is far beyond the initially parsed region', () => {
+            const filler = 'filler\n\n'.repeat(5000);
+            const doc = `${filler}foo **bar\n${'word\n'.repeat(2000)}qux** end`;
+            const result = runCommandOnSubstring(doc, 'bar');
+
+            expect(result.changed).toBe(true);
+            expect(result.text).toBe(`${filler}foo bar\n${'word\n'.repeat(2000)}qux end`);
         });
     });
 });

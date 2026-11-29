@@ -11,6 +11,12 @@ type InlineRegexRule = {
     delimiterLength: number;
 };
 
+/** Block-relative ranges to mask before the HTML tag scan and the Markdown regex scan. */
+type ScanExcludedRanges = {
+    html: TextRange[];
+    markdown: TextRange[];
+};
+
 const INLINE_CODE_NODE_NAME = 'InlineCode';
 const CODE_MARK_NODE_NAME = 'CodeMark';
 const MASK_CHAR = '\u0000';
@@ -64,8 +70,10 @@ const PROTECTED_NODE_NAMES = new Set([
     'InlineMath',
     'BlockMath',
 ]);
-const NON_HTML_NODE_NAMES = new Set([INLINE_CODE_NODE_NAME, ...PROTECTED_NODE_NAMES]);
-const NON_MARKDOWN_INLINE_NODE_NAMES = new Set([...NON_HTML_NODE_NAMES, 'HTMLTag', 'HTMLBlock', 'QuoteMark']);
+// Nodes masked out before scanning a block for paired HTML formatting tags.
+const HTML_SCAN_EXCLUDED_NODES = new Set([INLINE_CODE_NODE_NAME, ...PROTECTED_NODE_NAMES]);
+// Nodes masked out (in addition to `HTML_SCAN_EXCLUDED_NODES`) before scanning a block with `INLINE_REGEX_RULES`.
+const MARKDOWN_SCAN_ONLY_EXCLUDED_NODES = new Set(['HTMLTag', 'HTMLBlock', 'QuoteMark']);
 
 function findChildNodes(node: SyntaxNode, predicate: (name: string) => boolean): SyntaxNode[] {
     const nodes: SyntaxNode[] = [];
@@ -106,8 +114,18 @@ function collectInlineBlocks(tree: Tree, range: SelectionRange): TextRange[] {
     return blocks;
 }
 
-function collectExcludedRanges(tree: Tree, scope: TextRange, excludedNodeNames: ReadonlySet<string>): TextRange[] {
-    const ranges: TextRange[] = [];
+function toScopeRelativeRange(node: SyntaxNodeRef, scope: TextRange): TextRange | null {
+    const from = Math.max(node.from, scope.from) - scope.from;
+    const to = Math.min(node.to, scope.to) - scope.from;
+    return from < to ? { from, to } : null;
+}
+
+/**
+ * Collects scope-relative ranges to mask before each text scan, in a single tree pass.
+ * Markdown-only exclusions keep descending so nested HTML-scan exclusions are still found.
+ */
+function collectScanExcludedRanges(tree: Tree, scope: TextRange): ScanExcludedRanges {
+    const excluded: ScanExcludedRanges = { html: [], markdown: [] };
 
     tree.iterate({
         from: scope.from,
@@ -117,20 +135,23 @@ function collectExcludedRanges(tree: Tree, scope: TextRange, excludedNodeNames: 
                 return false;
             }
 
-            if (!excludedNodeNames.has(node.name)) {
+            const excludedFromHtml = HTML_SCAN_EXCLUDED_NODES.has(node.name);
+            if (!excludedFromHtml && !MARKDOWN_SCAN_ONLY_EXCLUDED_NODES.has(node.name)) {
                 return true;
             }
 
-            const from = Math.max(node.from, scope.from) - scope.from;
-            const to = Math.min(node.to, scope.to) - scope.from;
-            if (from < to) {
-                ranges.push({ from, to });
+            const range = toScopeRelativeRange(node, scope);
+            if (range) {
+                excluded.markdown.push(range);
+                if (excludedFromHtml) {
+                    excluded.html.push(range);
+                }
             }
-            return false;
+            return !excludedFromHtml;
         },
     });
 
-    return ranges;
+    return excluded;
 }
 
 function maskRanges(text: string, ranges: readonly TextRange[]): string {
@@ -271,14 +292,10 @@ function collectInlineBlockDeletions(
     deletions: TextRange[]
 ): void {
     const blockText = state.doc.sliceString(block.from, block.to);
-    const htmlMaskedText = maskRanges(blockText, collectExcludedRanges(tree, block, NON_HTML_NODE_NAMES));
-    const markdownMaskedText = maskRanges(
-        blockText,
-        collectExcludedRanges(tree, block, NON_MARKDOWN_INLINE_NODE_NAMES)
-    );
+    const excluded = collectScanExcludedRanges(tree, block);
 
-    collectPairedHtmlTagDeletions(htmlMaskedText, block.from, range, deletions);
-    collectMarkdownRegexDeletions(markdownMaskedText, block.from, range, deletions);
+    collectPairedHtmlTagDeletions(maskRanges(blockText, excluded.html), block.from, range, deletions);
+    collectMarkdownRegexDeletions(maskRanges(blockText, excluded.markdown), block.from, range, deletions);
 }
 
 function collectRangeDeletions(state: EditorState, tree: Tree, range: SelectionRange, deletions: TextRange[]): void {

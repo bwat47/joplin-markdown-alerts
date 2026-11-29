@@ -146,7 +146,7 @@ async function registerInsertNoteQuoteCommand(toolbarButtonSettings: ToolbarButt
 async function registerClearMarkdownFormattingCommand(toolbarButtonSettings: ToolbarButtonSettings): Promise<void> {
     await joplin.commands.register({
         name: CLEAR_MARKDOWN_FORMATTING_COMMAND_NAME,
-        label: 'Clear Markdown Formatting in Selection',
+        label: 'Clear Inline Formatting in Selection',
         iconName: CLEAR_MARKDOWN_FORMATTING_ICON_NAME,
         execute: async () => {
             await executeMarkdownEditorCommand(CLEAR_FORMATTING_COMMAND);

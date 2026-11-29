@@ -1,7 +1,7 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { GFM } from '@lezer/markdown';
+import { GFM, type MarkdownExtension } from '@lezer/markdown';
 
 type SelectionSpec = {
     anchor: number;
@@ -19,6 +19,8 @@ type EditorHarness = {
 type CreateEditorHarnessOptions = {
     rawInput?: boolean;
     extensions?: Extension[];
+    /** Extra Lezer Markdown grammar extensions layered on top of GFM. */
+    markdownExtensions?: MarkdownExtension[];
 };
 
 const SELECTION_START = '[[';
@@ -63,7 +65,7 @@ export function createEditorHarness(input: string, options?: CreateEditorHarness
         doc,
         selection,
         extensions: [
-            markdown({ extensions: [GFM] }),
+            markdown({ extensions: [GFM, ...(options?.markdownExtensions ?? [])] }),
             EditorState.allowMultipleSelections.of(true),
             ...(options?.extensions ?? []),
         ],

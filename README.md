@@ -121,6 +121,7 @@ Default shortcut: none
 Behavior:
 
 - Works on the current non-empty selection ranges
+- Formatting spans that overlap the selection are removed entirely, including delimiters outside the selection
 - Removes inline Markdown formatting (`**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, `++underline++`, `^sup^`, `~sub~`, `` `code` ``) and paired inline HTML formatting tags
 - Clears inline formatting inside link labels while preserving links, reference links, images, and footnotes
 - Leaves document structure (headings, blockquotes, alerts, lists, task lists, tables, horizontal rules), code blocks, and math (`$...$`, `$$...$$`) untouched

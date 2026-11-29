@@ -117,18 +117,21 @@ function computeDecorations(view: EditorView): DecorationSet {
 
         const endLineNo = findContiguousBlockquoteEndLineNo(startLineNo, syntaxTreeEndLineNo);
 
-        // Check if any selection range overlaps with the title line
-        const isLineSelected = view.state.selection.ranges.some(
-            (range) => range.from <= titleLine.to && range.to >= titleLine.from
+        const titleSyntaxFrom = titleLine.from + title.markerRange.from;
+
+        // Reveal the raw syntax only when a selection touches the alert marker or anything after it
+        // (including a custom title or trailing space where the user may be typing one).
+        const isTitleSyntaxSelected = view.state.selection.ranges.some(
+            (range) => range.from <= titleLine.to && range.to >= titleSyntaxFrom
         );
 
-        if (renderAlertTitles && !isLineSelected) {
+        if (renderAlertTitles && !isTitleSyntaxSelected) {
             if ('title' in title) {
                 // Custom title: replace marker + title with icon + custom title widget
                 ranges.push(
                     Decoration.replace({
                         widget: new AlertTitleWidget(title.type, title.title),
-                    }).range(titleLine.from + title.markerRange.from, titleLine.to)
+                    }).range(titleSyntaxFrom, titleLine.to)
                 );
             } else {
                 // Default title: replace marker with icon + capitalized type name
@@ -136,7 +139,7 @@ function computeDecorations(view: EditorView): DecorationSet {
                 ranges.push(
                     Decoration.replace({
                         widget: new AlertTitleWidget(title.type, typeText),
-                    }).range(titleLine.from + title.markerRange.from, titleLine.from + title.markerRange.to)
+                    }).range(titleSyntaxFrom, titleLine.from + title.markerRange.to)
                 );
             }
         }

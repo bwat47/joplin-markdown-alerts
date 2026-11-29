@@ -10,6 +10,7 @@ import { createEditorHarness } from '../shared/testUtils';
 import { createAlertDecorationExtensions } from './alertDecorations';
 
 const ALERT_DOC = '> [!NOTE]\n> Body line\n> > Nested line';
+const CUSTOM_TITLE_ALERT_DOC = '> [!info] title\n> Reply explaining A/P Account Override';
 const BODY_LINE_START = ALERT_DOC.indexOf('> Body');
 
 const DEFAULT_TEST_SETTINGS: MarkdownAlertEditorSettings = {
@@ -18,15 +19,21 @@ const DEFAULT_TEST_SETTINGS: MarkdownAlertEditorSettings = {
     showAlertBackground: true,
 };
 
-function createAlertHarness(settings: Partial<MarkdownAlertEditorSettings> = {}, cursor = BODY_LINE_START) {
-    const harness = createEditorHarness(ALERT_DOC, {
+function createAlertHarness(
+    settings: Partial<MarkdownAlertEditorSettings> = {},
+    selection: number | EditorSelection = BODY_LINE_START,
+    doc = ALERT_DOC
+) {
+    const harness = createEditorHarness(doc, {
         rawInput: true,
         extensions: [
             createMarkdownAlertEditorSettingsExtension({ ...DEFAULT_TEST_SETTINGS, ...settings }),
             createAlertDecorationExtensions(false),
         ],
     });
-    harness.view.dispatch({ selection: EditorSelection.cursor(cursor) });
+    harness.view.dispatch({
+        selection: typeof selection === 'number' ? EditorSelection.cursor(selection) : selection,
+    });
     return harness;
 }
 
@@ -49,12 +56,96 @@ describe('alert decorations', () => {
         }
     });
 
-    test('shows the raw title syntax when the title line is selected', () => {
-        const harness = createAlertHarness({}, 0);
+    test.each([
+        ['before >', 0],
+        ['right after >', 1],
+    ])('keeps the title rendered when the cursor is %s on a default title line', (_label, cursor) => {
+        const harness = createAlertHarness({}, cursor);
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.querySelector('.cm-gh-alert-title-widget')?.textContent).toBe('Note');
+            expect(titleLine.textContent).not.toContain('[!NOTE]');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test.each([
+        ['before >', 0],
+        ['right after >', 1],
+    ])('keeps the title rendered when the cursor is %s on a custom title line', (_label, cursor) => {
+        const harness = createAlertHarness({}, cursor, CUSTOM_TITLE_ALERT_DOC);
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.querySelector('.cm-gh-alert-title-widget')?.textContent).toBe('title');
+            expect(titleLine.textContent).not.toContain('[!info]');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test.each([
+        ['at the opening bracket', ALERT_DOC.indexOf('[')],
+        ['inside the alert marker', ALERT_DOC.indexOf('NOTE')],
+        ['at the end of the alert marker', ALERT_DOC.indexOf(']') + 1],
+    ])('reveals the raw title syntax when the cursor is %s', (_label, cursor) => {
+        const harness = createAlertHarness({}, cursor);
         try {
             const titleLine = getTitleLine(harness);
             expect(titleLine.querySelector('.cm-gh-alert-title-widget')).toBeNull();
             expect(titleLine.textContent).toBe('> [!NOTE]');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test.each([
+        ['at the opening bracket', CUSTOM_TITLE_ALERT_DOC.indexOf('[')],
+        ['inside the custom title', CUSTOM_TITLE_ALERT_DOC.indexOf('title') + 2],
+        ['at the end of the custom title', CUSTOM_TITLE_ALERT_DOC.indexOf('\n')],
+    ])('reveals the raw custom title syntax when the cursor is %s', (_label, cursor) => {
+        const harness = createAlertHarness({}, cursor, CUSTOM_TITLE_ALERT_DOC);
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.querySelector('.cm-gh-alert-title-widget')).toBeNull();
+            expect(titleLine.textContent).toBe('> [!info] title');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test('keeps the raw syntax revealed when the cursor sits on trailing space after the marker', () => {
+        const doc = '> [!NOTE] \n> Body line';
+        const harness = createAlertHarness({}, doc.indexOf('\n'), doc);
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.querySelector('.cm-gh-alert-title-widget')).toBeNull();
+            expect(titleLine.textContent).toBe('> [!NOTE] ');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test('keeps the title rendered when a selection stays within the blockquote prefix', () => {
+        const harness = createAlertHarness({}, EditorSelection.single(0, 1), CUSTOM_TITLE_ALERT_DOC);
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.querySelector('.cm-gh-alert-title-widget')?.textContent).toBe('title');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test('reveals the raw title syntax when a selection overlaps the alert marker', () => {
+        const harness = createAlertHarness(
+            {},
+            EditorSelection.single(0, CUSTOM_TITLE_ALERT_DOC.indexOf('[') + 1),
+            CUSTOM_TITLE_ALERT_DOC
+        );
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.querySelector('.cm-gh-alert-title-widget')).toBeNull();
+            expect(titleLine.textContent).toBe('> [!info] title');
         } finally {
             harness.destroy();
         }

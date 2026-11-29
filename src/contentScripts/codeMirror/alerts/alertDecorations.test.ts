@@ -43,6 +43,17 @@ function getTitleLine(harness: ReturnType<typeof createAlertHarness>): Element {
     return titleLine;
 }
 
+function nextFrame(): Promise<void> {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function pressOnAlertMarker(harness: ReturnType<typeof createAlertHarness>): void {
+    // Dispatched on the outer editor element: CodeMirror's own content mousedown handling needs
+    // layout APIs jsdom lacks, and the pointer selection is dispatched explicitly below.
+    harness.view.dom.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
+    harness.view.dispatch({ selection: { anchor: ALERT_DOC.indexOf('NOTE') }, userEvent: 'select.pointer' });
+}
+
 describe('alert decorations', () => {
     test('renders the title widget when title rendering is enabled', () => {
         const harness = createAlertHarness();
@@ -216,5 +227,48 @@ describe('alert decorations', () => {
         } finally {
             harness.destroy();
         }
+    });
+
+    describe('during a mouse gesture', () => {
+        test('keeps the title rendered until the mouse is released', async () => {
+            const harness = createAlertHarness();
+            try {
+                pressOnAlertMarker(harness);
+                expect(getTitleLine(harness).querySelector('.cm-gh-alert-title-widget')?.textContent).toBe('Note');
+
+                document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+                await nextFrame();
+
+                const titleLine = getTitleLine(harness);
+                expect(titleLine.querySelector('.cm-gh-alert-title-widget')).toBeNull();
+                expect(titleLine.textContent).toBe('> [!NOTE]');
+            } finally {
+                harness.destroy();
+            }
+        });
+
+        test('reveals the raw title syntax immediately when the selection changes by other means', () => {
+            const harness = createAlertHarness();
+            try {
+                pressOnAlertMarker(harness);
+                harness.view.dispatch({ selection: { anchor: ALERT_DOC.indexOf('[') }, userEvent: 'select' });
+
+                expect(getTitleLine(harness).querySelector('.cm-gh-alert-title-widget')).toBeNull();
+            } finally {
+                harness.destroy();
+            }
+        });
+
+        test('reveals the raw title syntax immediately when the document changes', () => {
+            const harness = createAlertHarness();
+            try {
+                pressOnAlertMarker(harness);
+                harness.view.dispatch({ changes: { from: harness.view.state.doc.length, insert: 'a' } });
+
+                expect(getTitleLine(harness).querySelector('.cm-gh-alert-title-widget')).toBeNull();
+            } finally {
+                harness.destroy();
+            }
+        });
     });
 });

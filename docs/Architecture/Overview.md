@@ -26,6 +26,8 @@ When a user invokes a command through a menu, shortcut, or toolbar button, the m
 
 Settings are owned by the main plugin. The editor requests its settings through Joplin's content-script messaging API and holds them locally for its extensions. The viewer reads the relevant setting through Joplin's rendering API. Shared command definitions keep the main plugin's registrations aligned with the editor's implementations.
 
+Editor decorations that reveal Markdown syntax under the cursor share a mouse-gesture tracker (`src/contentScripts/codeMirror/shared/mouseSelectionGesture.ts`). While the primary mouse button is held, they keep using the selection from before the click, so syntax is revealed only after the mouse is released. This matches Joplin's Markdown live preview.
+
 ## Architectural boundaries
 
 - **Joplin integration belongs in the main plugin.** Application-level registration and settings access are separate from document editing.

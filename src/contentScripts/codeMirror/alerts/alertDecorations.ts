@@ -2,6 +2,7 @@ import type { Extension, Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 
 import { getMarkdownAlertEditorSettings } from '../pluginSettings';
+import { endsMouseSelectionGesture, getRevealSelection, mouseSelectionGesture } from '../shared/mouseSelectionGesture';
 import { getSyntaxTree } from '../shared/syntaxTreeUtils';
 import { ALERT_COLORS } from './alertColors';
 import { ALERT_ICONS } from './alertIcons';
@@ -91,6 +92,7 @@ function computeDecorations(view: EditorView): DecorationSet {
     const seenBlockquotes = new Set<string>();
     const tree = getSyntaxTree(view.state, view.viewport.to);
     const { renderAlertTitles, showAlertBackground } = getMarkdownAlertEditorSettings(view.state);
+    const revealSelection = getRevealSelection(view);
 
     const findContiguousBlockquoteEndLineNo = (startLineNo: number, initialEndLineNo: number) => {
         let endLineNo = initialEndLineNo;
@@ -121,7 +123,9 @@ function computeDecorations(view: EditorView): DecorationSet {
 
         // Reveal the raw syntax only when a selection touches the alert marker or anything after it
         // (including a custom title or trailing space where the user may be typing one).
-        const isTitleSyntaxSelected = view.state.selection.ranges.some(
+        // During a mouse gesture this uses the selection from before it, so the title only
+        // reveals its syntax once the mouse is released.
+        const isTitleSyntaxSelected = revealSelection.ranges.some(
             (range) => range.from <= titleLine.to && range.to >= titleSyntaxFrom
         );
 
@@ -186,7 +190,13 @@ const alertsPlugin = ViewPlugin.fromClass(
         update(update: ViewUpdate) {
             const settingsChanged =
                 getMarkdownAlertEditorSettings(update.startState) !== getMarkdownAlertEditorSettings(update.state);
-            if (update.docChanged || update.viewportChanged || update.selectionSet || settingsChanged) {
+            if (
+                update.docChanged ||
+                update.viewportChanged ||
+                update.selectionSet ||
+                settingsChanged ||
+                endsMouseSelectionGesture(update)
+            ) {
                 this.decorations = computeDecorations(update.view);
             }
         }
@@ -234,5 +244,6 @@ class AlertTitleWidget extends WidgetType {
  */
 export function createAlertDecorationExtensions(isDarkTheme: boolean): Extension[] {
     const colorTheme = buildColorTheme(isDarkTheme);
-    return [alertsBaseTheme, colorTheme, alertsPlugin];
+    // The gesture plugin goes first so that it updates before the decorations plugin.
+    return [alertsBaseTheme, colorTheme, mouseSelectionGesture, alertsPlugin];
 }

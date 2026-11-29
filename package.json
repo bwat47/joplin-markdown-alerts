@@ -1,6 +1,6 @@
 {
     "name": "joplin-plugin-markdown-alerts",
-    "version": "1.8.0",
+    "version": "1.8.1",
     "scripts": {
         "dist": "npm run typecheck && joplin-plugin-scripts build",
         "prepare": "npm run dist",

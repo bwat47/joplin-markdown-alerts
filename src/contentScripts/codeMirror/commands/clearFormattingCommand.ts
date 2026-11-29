@@ -11,16 +11,17 @@ type InlineRegexRule = {
     delimiterLength: number;
 };
 
-const PARAGRAPH_NODE_NAME = 'Paragraph';
 const INLINE_CODE_NODE_NAME = 'InlineCode';
 const CODE_MARK_NODE_NAME = 'CodeMark';
 const MASK_CHAR = '\u0000';
 const NON_NEWLINE_CHAR_REGEX = /[^\n]/g;
 
 // Every rule skips backslash-escaped delimiters (`(?<!\\)`), so `\==text==` and `==text\==` are left untouched.
+// Rules run on one inline block at a time, so `==` and `++` spans may cross soft line breaks
+// (`==foo\nbar==`) without pairing delimiters from different paragraphs, headings, or table cells.
 const INLINE_REGEX_RULES: readonly InlineRegexRule[] = [
-    { regex: /(?<!\\)==(?=\S)([^\n]*?\S)(?<!\\)==/g, delimiterLength: 2 },
-    { regex: /(?<!\\)\+\+(?=\S)([^\n]*?\S)(?<!\\)\+\+/g, delimiterLength: 2 },
+    { regex: /(?<!\\)==(?=\S)([\s\S]*?\S)(?<!\\)==/g, delimiterLength: 2 },
+    { regex: /(?<!\\)\+\+(?=\S)([\s\S]*?\S)(?<!\\)\+\+/g, delimiterLength: 2 },
     // Disallow whitespace and `[` before opening `^` so footnotes like `[^1] and [^2]` are never matched.
     { regex: /(?<![[\\])\^([^\s^]+)(?<!\\)\^/g, delimiterLength: 1 },
     // Require single `~` delimiters with no whitespace so `~~strike~~` and `~10 to ~20` are not matched.
@@ -35,6 +36,21 @@ const INLINE_FORMAT_CONTAINER_NAMES = new Set([
     'Strikethrough',
     'Superscript',
     'Subscript',
+]);
+// Leaf block nodes whose content is inline Markdown; regex and HTML tag matching never crosses their boundaries.
+const INLINE_BLOCK_NODE_NAMES = new Set([
+    'Paragraph',
+    'ATXHeading1',
+    'ATXHeading2',
+    'ATXHeading3',
+    'ATXHeading4',
+    'ATXHeading5',
+    'ATXHeading6',
+    'SetextHeading1',
+    'SetextHeading2',
+    'TableCell',
+    // GFM task list items (`- [ ] text`) parse their content as `Task` instead of `Paragraph`.
+    'Task',
 ]);
 const INLINE_MARK_NODE_NAMES = new Set(['EmphasisMark', 'StrikethroughMark', 'SuperscriptMark', 'SubscriptMark']);
 // `InlineMath` (`$...$`) and `BlockMath` (`$$...$$`) come from Joplin's editor grammar; their content is TeX, where `^`, `~`, and `*` are not formatting.
@@ -67,29 +83,27 @@ function findChildNodes(node: SyntaxNode, predicate: (name: string) => boolean):
     return nodes;
 }
 
-function findEnclosingParagraph(tree: Tree, position: number, side: -1 | 1): SyntaxNode | null {
-    let node: SyntaxNode | null = tree.resolveInner(position, side);
+function collectInlineBlocks(tree: Tree, range: SelectionRange): TextRange[] {
+    const blocks: TextRange[] = [];
 
-    while (node) {
-        if (node.name === PARAGRAPH_NODE_NAME) {
-            return node;
-        }
-        node = node.parent;
-    }
+    tree.iterate({
+        from: range.from,
+        to: range.to,
+        enter: (node: SyntaxNodeRef) => {
+            if (!rangesOverlap(node, range) || PROTECTED_NODE_NAMES.has(node.name)) {
+                return false;
+            }
 
-    return null;
-}
+            if (INLINE_BLOCK_NODE_NAMES.has(node.name)) {
+                blocks.push({ from: node.from, to: node.to });
+                return false;
+            }
 
-function getInlineScopeRange(state: EditorState, tree: Tree, range: SelectionRange): TextRange {
-    const startParagraph = findEnclosingParagraph(tree, range.from, 1);
-    const endParagraph = findEnclosingParagraph(tree, range.to, -1);
-    const startLine = state.doc.lineAt(range.from);
-    const endLine = state.doc.lineAt(range.to);
+            return true;
+        },
+    });
 
-    return {
-        from: Math.min(startLine.from, startParagraph?.from ?? startLine.from),
-        to: Math.max(endLine.to, endParagraph?.to ?? endLine.to),
-    };
+    return blocks;
 }
 
 function collectExcludedRanges(tree: Tree, scope: TextRange, excludedNodeNames: ReadonlySet<string>): TextRange[] {
@@ -249,19 +263,30 @@ function collectMarkdownRegexDeletions(
     }
 }
 
+function collectInlineBlockDeletions(
+    state: EditorState,
+    tree: Tree,
+    block: TextRange,
+    range: SelectionRange,
+    deletions: TextRange[]
+): void {
+    const blockText = state.doc.sliceString(block.from, block.to);
+    const htmlMaskedText = maskRanges(blockText, collectExcludedRanges(tree, block, NON_HTML_NODE_NAMES));
+    const markdownMaskedText = maskRanges(
+        blockText,
+        collectExcludedRanges(tree, block, NON_MARKDOWN_INLINE_NODE_NAMES)
+    );
+
+    collectPairedHtmlTagDeletions(htmlMaskedText, block.from, range, deletions);
+    collectMarkdownRegexDeletions(markdownMaskedText, block.from, range, deletions);
+}
+
 function collectRangeDeletions(state: EditorState, tree: Tree, range: SelectionRange, deletions: TextRange[]): void {
     collectSyntaxTreeDeletions(tree, range, deletions);
 
-    const scope = getInlineScopeRange(state, tree, range);
-    const scopeText = state.doc.sliceString(scope.from, scope.to);
-    const htmlMaskedText = maskRanges(scopeText, collectExcludedRanges(tree, scope, NON_HTML_NODE_NAMES));
-    const markdownMaskedText = maskRanges(
-        scopeText,
-        collectExcludedRanges(tree, scope, NON_MARKDOWN_INLINE_NODE_NAMES)
-    );
-
-    collectPairedHtmlTagDeletions(htmlMaskedText, scope.from, range, deletions);
-    collectMarkdownRegexDeletions(markdownMaskedText, scope.from, range, deletions);
+    for (const block of collectInlineBlocks(tree, range)) {
+        collectInlineBlockDeletions(state, tree, block, range, deletions);
+    }
 }
 
 function deduplicateNonOverlappingDeletions(deletions: readonly TextRange[]): TextChange[] {

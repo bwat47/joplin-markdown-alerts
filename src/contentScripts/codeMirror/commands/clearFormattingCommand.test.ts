@@ -479,6 +479,51 @@ describe('createClearFormattingCommand', () => {
         });
     });
 
+    describe('spans across lines and blocks', () => {
+        test.each([
+            {
+                name: 'clears highlight and underline spans that cross soft line breaks in a paragraph',
+                input: ['==foo', 'bar== and ++baz', 'qux++'].join('\n'),
+                expected: ['foo', 'bar and baz', 'qux'].join('\n'),
+            },
+            {
+                name: 'clears multi-line highlight spans inside blockquotes and list items',
+                input: ['> ==foo', '> bar==', '', '- ==baz', '  qux=='].join('\n'),
+                expected: ['> foo', '> bar', '', '- baz', '  qux'].join('\n'),
+            },
+            {
+                name: 'does not pair highlight delimiters across separate paragraphs',
+                input: ['Some ==text', '', 'more== here'].join('\n'),
+                expected: ['Some ==text', '', 'more== here'].join('\n'),
+            },
+            {
+                name: 'does not pair delimiters between a heading and the following paragraph',
+                input: ['# Heading ==a', 'body== text ++b', 'c++'].join('\n'),
+                expected: ['# Heading ==a', 'body== text b', 'c'].join('\n'),
+            },
+            {
+                name: 'does not pair html tags across separate paragraphs',
+                input: ['<b>one', '', 'two</b>'].join('\n'),
+                expected: ['<b>one', '', 'two</b>'].join('\n'),
+            },
+            {
+                name: 'clears regex spans inside table cells without pairing across cells',
+                input: ['| ==a== | ==b | c== |', '| --- | --- | --- |'].join('\n'),
+                expected: ['| a | ==b | c== |', '| --- | --- | --- |'].join('\n'),
+            },
+        ])('$name', ({ input, expected }) => {
+            expect(runCommand(input)).toBe(expected);
+        });
+
+        test('clears a multi-line highlight span when only its second line is selected', () => {
+            const result = runCommandOnSubstring(['Intro ==foo', 'bar== end'].join('\n'), 'bar');
+
+            expect(result.changed).toBe(true);
+            expect(result.text).toBe(['Intro foo', 'bar end'].join('\n'));
+            expect(result.selectedText).toBe('bar');
+        });
+    });
+
     describe('math', () => {
         test.each([
             {

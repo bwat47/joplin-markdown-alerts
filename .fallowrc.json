@@ -14,10 +14,10 @@
         "enabled": true
     },
     "rules": {
-        "complexity-crap": "off",
-        "dev-dependencies-in-production": "off",
-        "test-only-exports": "warn",
-        "require-suppression-reason": "error"
+        "high-crap-score": "off",
+        "dev-dependency-in-production": "off",
+        "test-only-export": "warn",
+        "missing-suppression-reason": "error"
     },
     "health": {
         "maxCognitive": 15,

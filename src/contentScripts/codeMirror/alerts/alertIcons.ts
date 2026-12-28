@@ -2,7 +2,7 @@ import type { GitHubAlertType } from './alertParsing';
 
 /**
  * GitHub Octicon SVG icons for each alert type.
- * These match the icons used by markdown-it-github-alerts.
+ * Used by both the Markdown viewer and editor.
  *
  * Icons sourced from: https://github.com/primer/octicons
  */

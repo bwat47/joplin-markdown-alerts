@@ -10,14 +10,14 @@ A Joplin plugin that adds the following functionality to the Markdown editor:
 > This plugin was created entirely with AI tools.
 
 > [!CAUTION]
-> The Rich Text Editor is not supported. The editor commands only work in the Markdown editor (the rich text editor already includes most of them anyway). Github Alerts will (sort of) render in the rich text editor, but making any edits in the Rich Text Editor will remove GitHub alert syntax.
+> This plugin is designed for the Markdown editor, and Rich Text Editor support is limited. Existing alerts are preserved and their body text can be edited, but alert titles can't be edited there, and the editor commands only work in the Markdown editor (the Rich Text Editor already includes most of them anyway).
 
 ## 1. GitHub Alert Rendering
 
 The plugin supports GitHub-style alert syntax:
 
-- Markdown viewer: alerts render as styled callouts using markdown-it-github-alerts
-- Markdown editor: alerts are decorated as styled block quotes, with a title line showing the alert type (or custom title) and svg icon based on alert type (similar to the markdown-it-github-alerts styling in the viewer)
+- Markdown viewer: alerts render as styled callouts
+- Markdown editor: alerts are decorated as styled block quotes, with a title line showing the alert type (or custom title) and svg icon based on alert type (similar to the styling in the viewer)
 
 Supported alert types:
 

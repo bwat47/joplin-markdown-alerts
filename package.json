@@ -34,6 +34,7 @@
         "@codemirror/language": "6.12.3",
         "@codemirror/state": "6.7.1",
         "@codemirror/view": "6.43.14",
+        "@joplin/turndown": "^4.0.91",
         "@lezer/common": "1.5.0",
         "@lezer/markdown": "1.6.3",
         "@types/markdown-it": "^14.1.2",
@@ -49,7 +50,6 @@
         "vitest": "^5.1.2"
     },
     "dependencies": {
-        "markdown-it": "^14.1.1",
-        "markdown-it-github-alerts": "^1.0.1"
+        "markdown-it": "^14.1.1"
     }
 }

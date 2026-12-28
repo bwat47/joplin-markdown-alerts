@@ -13,7 +13,7 @@ The plugin integrates with Joplin through a main entry point and two content scr
 | Component          | Responsibility                                                                                                                                          | Location                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Main plugin        | Registers settings, commands, menus, toolbar buttons, and content scripts. Bridges Joplin's APIs and the editor integration.                            | `src/index.ts`, `src/settings.ts`, `src/joplinCommandRegistration.ts` |
-| Viewer integration | Extends Joplin's Markdown rendering pipeline with alert HTML and theme-aware CSS, using `markdown-it-github-alerts`.                                    | `src/contentScripts/markdownIt/`                                      |
+| Viewer integration | Extends Joplin's Markdown rendering pipeline with alert HTML and theme-aware CSS.                                                                       | `src/contentScripts/markdownIt/`                                      |
 | Editor integration | Extends CodeMirror 6 with alert decorations, title widgets, autocomplete, Tab navigation past a selected alert type, and commands that modify Markdown. | `src/contentScripts/codeMirror/`                                      |
 
 The viewer and editor process the same note independently. Neither depends on the other's rendered output. They share alert types and icons to keep their presentation consistent.
@@ -23,6 +23,8 @@ The viewer and editor process the same note independently. Neither depends on th
 At startup, the main plugin registers settings and user-facing commands, then loads the viewer and editor content scripts through Joplin.
 
 When a user invokes a command through a menu, shortcut, or toolbar button, the main plugin forwards it to the active Markdown editor. The editor integration applies the change using the current document and selection. Command logic stays separate from alert rendering and autocomplete.
+
+Joplin's Rich Text Editor edits the viewer's rendered HTML and converts it back to Markdown when saving. To survive that conversion, alerts are rendered as real blockquotes, and only the title is wrapped in Joplin's `joplin-editable`/`joplin-source` markup, which stores its original Markdown. The alert body stays editable and is converted like any other blockquote.
 
 Settings are owned by the main plugin. The editor requests its settings through Joplin's content-script messaging API and holds them locally for its extensions. The viewer reads the relevant setting through Joplin's rendering API. Shared command definitions keep the main plugin's registrations aligned with the editor's implementations.
 

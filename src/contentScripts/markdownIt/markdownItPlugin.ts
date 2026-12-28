@@ -1,11 +1,8 @@
 import type MarkdownIt from 'markdown-it';
-import MarkdownItGitHubAlerts from 'markdown-it-github-alerts';
 
 import type { MarkdownItContentScriptModule } from 'api/types';
 import { SHOW_ALERT_BACKGROUND_SETTING } from '../../settingKeys';
-import { ALERT_ICONS } from '../codeMirror/alerts/alertIcons';
-import { GITHUB_ALERT_TYPES } from '../codeMirror/alerts/alertParsing';
-import { addAlertContainerClass, ALERT_NO_BACKGROUND_CLASS } from './alertContainerClass';
+import { alertRule } from './alertRule';
 
 type AssetsItem = { name: string };
 
@@ -13,33 +10,13 @@ type MarkdownItPluginOptions = {
     settingValue?: (key: string) => unknown;
 };
 
-const ALERT_OPEN_RULE = 'alert_open';
-
-/**
- * Wraps the alert container renderer so alerts are marked for a transparent background when the
- * background setting is disabled. The setting is read per render, so changes apply on the next
- * viewer render.
- */
-function installAlertBackgroundRule(md: MarkdownIt, pluginOptions: MarkdownItPluginOptions | undefined): void {
-    const renderAlertOpen = md.renderer.rules[ALERT_OPEN_RULE];
-    if (!renderAlertOpen) return;
-
-    md.renderer.rules[ALERT_OPEN_RULE] = (tokens, idx, options, env, self) => {
-        const html = renderAlertOpen(tokens, idx, options, env, self);
-        const showBackground = pluginOptions?.settingValue?.(SHOW_ALERT_BACKGROUND_SETTING) !== false;
-        return showBackground ? html : addAlertContainerClass(html, ALERT_NO_BACKGROUND_CLASS);
-    };
-}
-
 export default function (): MarkdownItContentScriptModule {
     return {
         plugin: function (md: MarkdownIt, pluginOptions: unknown) {
-            md.use(MarkdownItGitHubAlerts, {
-                ...(pluginOptions as Record<string, unknown> | undefined),
-                markers: GITHUB_ALERT_TYPES,
-                icons: ALERT_ICONS,
+            const { settingValue } = (pluginOptions ?? {}) as MarkdownItPluginOptions;
+            md.use(alertRule, {
+                shouldShowBackground: () => settingValue?.(SHOW_ALERT_BACKGROUND_SETTING) !== false,
             });
-            installAlertBackgroundRule(md, pluginOptions as MarkdownItPluginOptions | undefined);
         },
 
         assets: function (): AssetsItem[] {

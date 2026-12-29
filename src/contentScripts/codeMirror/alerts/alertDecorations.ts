@@ -21,6 +21,7 @@ const ALERT_LINE_PADDING_LEFT = '4px';
 const JOPLIN_CODE_BLOCK_LINE_CLASS = 'cm-codeBlock';
 
 const quoteMarkDecoration = Decoration.mark({ class: 'cm-gh-alert-quote-mark' });
+const titleTextDecoration = Decoration.mark({ class: 'cm-gh-alert-title-text' });
 
 /** Base structural styles (no colors) */
 const alertsBaseTheme = EditorView.baseTheme({
@@ -56,9 +57,11 @@ const alertsBaseTheme = EditorView.baseTheme({
         fill: 'currentColor',
     },
     // Inline (not flex) so the title text shares the line's baseline with any visible `>` markers.
-    // Only the rendered title is semibold; raw title syntax keeps the normal weight.
     '.cm-gh-alert-title-widget': {
         display: 'inline',
+    },
+    // Only the rendered title is semibold; raw title syntax keeps the normal weight.
+    '.cm-gh-alert-title-widget, .cm-gh-alert-title-text': {
         fontWeight: '600',
     },
     // Hanging-indent extensions (e.g. Rich Markdown, Wrapped Line Indent) put a negative inline
@@ -131,11 +134,12 @@ function computeDecorations(view: EditorView): DecorationSet {
 
         if (renderAlertTitles && !isTitleSyntaxSelected) {
             if ('title' in title) {
-                // Custom title: replace marker + title with icon + custom title widget
+                // Custom title: replace the marker with an icon and keep the title as editor text, so
+                // that Joplin renders its Markdown the same way as in the rest of the note.
+                const titleFrom = titleLine.from + title.titleRange.from;
                 ranges.push(
-                    Decoration.replace({
-                        widget: new AlertTitleWidget(title.type, title.title),
-                    }).range(titleSyntaxFrom, titleLine.to)
+                    Decoration.replace({ widget: new AlertTitleWidget(title.type) }).range(titleSyntaxFrom, titleFrom),
+                    titleTextDecoration.range(titleFrom, titleLine.from + title.titleRange.to)
                 );
             } else {
                 // Default title: replace marker with icon + capitalized type name
@@ -209,7 +213,8 @@ const alertsPlugin = ViewPlugin.fromClass(
 class AlertTitleWidget extends WidgetType {
     constructor(
         private readonly type: GitHubAlertType,
-        private readonly text: string
+        /** Title to show after the icon. Omitted for custom titles, which stay in the editor's text. */
+        private readonly text = ''
     ) {
         super();
     }

@@ -24,7 +24,9 @@ At startup, the main plugin registers settings and user-facing commands, then lo
 
 When a user invokes a command through a menu, shortcut, or toolbar button, the main plugin forwards it to the active Markdown editor. The editor integration applies the change using the current document and selection. Command logic stays separate from alert rendering and autocomplete.
 
-Joplin's Rich Text Editor edits the viewer's rendered HTML and converts it back to Markdown when saving. To survive that conversion, alerts are rendered as real blockquotes, and only the title is wrapped in Joplin's `joplin-editable`/`joplin-source` markup, which stores its original Markdown. The alert body stays editable and is converted like any other blockquote.
+Joplin's Rich Text Editor edits the viewer's rendered HTML and converts it back to Markdown when saving. To survive that conversion, alerts are rendered as real blockquotes, and only the marker (the icon, plus the alert type when there is no custom title) is wrapped in Joplin's `joplin-editable`/`joplin-source` markup, which stores its original Markdown. Custom titles and the alert body stay editable and are converted like any other text. A custom title is therefore rendered as Markdown. A line break, rather than a new paragraph, separates it from the body, so that saving doesn't add a blank quoted line.
+
+The Markdown editor replaces only the marker of a custom title with a widget. The title stays regular editor text, so Joplin's own in-editor rendering handles its Markdown.
 
 Settings are owned by the main plugin. The editor requests its settings through Joplin's content-script messaging API and holds them locally for its extensions. The viewer reads the relevant setting through Joplin's rendering API. Shared command definitions keep the main plugin's registrations aligned with the editor's implementations.
 

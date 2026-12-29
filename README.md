@@ -10,7 +10,7 @@ A Joplin plugin that adds the following functionality to the Markdown editor:
 > This plugin was created entirely with AI tools.
 
 > [!CAUTION]
-> This plugin is designed for the Markdown editor, and Rich Text Editor support is limited. Existing alerts are preserved and their body text can be edited, but alert titles can't be edited there, and the editor commands only work in the Markdown editor (the Rich Text Editor already includes most of them anyway).
+> This plugin is designed for the Markdown editor, and Rich Text Editor support is limited. Existing alerts are preserved, and their custom titles and body text can be edited, but alert types can't be changed there, custom titles can't be added to alerts without one, and the editor commands only work in the Markdown editor (the Rich Text Editor already includes most of them anyway).
 
 ## 1. GitHub Alert Rendering
 
@@ -18,6 +18,10 @@ The plugin supports GitHub-style alert syntax:
 
 - Markdown viewer: alerts render as styled callouts
 - Markdown editor: alerts are decorated as styled block quotes, with a title line showing the alert type (or custom title) and svg icon based on alert type (similar to the styling in the viewer)
+
+Custom titles can contain inline Markdown, such as `> [!NOTE] An *italic* title`. In the Markdown editor, it is rendered if Joplin's "Markdown editor: Render markup in editor" setting is enabled.
+
+Custom titles have the same Markdown conversion limitations as ordinary text in Joplin’s Rich Text Editor.
 
 Supported alert types:
 

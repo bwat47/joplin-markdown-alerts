@@ -32,6 +32,8 @@ type ParsedGitHubAlertTitleLine =
     | {
           type: GitHubAlertType;
           title: string;
+          /** Character range (0-based, within the original line text) of the trimmed title. */
+          titleRange: TextRange;
           /**
            * Character range (0-based, within the original line text) that corresponds
            * to the alert marker `[!TYPE]`.
@@ -110,5 +112,8 @@ export function parseGitHubAlertTitleLine(lineText: string): ParsedGitHubAlertTi
 
     if (!title) return { type, markerRange };
 
-    return { type, title, markerRange };
+    // Only whitespace separates the marker from the title, so the first match is the title itself.
+    const titleFrom = lineText.indexOf(title, markerRange.to);
+
+    return { type, title, titleRange: { from: titleFrom, to: titleFrom + title.length }, markerRange };
 }

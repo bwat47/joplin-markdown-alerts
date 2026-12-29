@@ -6,7 +6,7 @@ import { SHOW_ALERT_BACKGROUND_SETTING } from '../../settingKeys';
 import markdownItPlugin from './markdownItPlugin';
 
 function renderHtml(markdown: string, settings: Record<string, unknown> = {}): string {
-    const md = new MarkdownIt();
+    const md = new MarkdownIt({ html: true, breaks: true });
     const module = markdownItPlugin() as { plugin: (md: MarkdownIt, options: unknown) => void };
     module.plugin(md, { settingValue: (key: string) => settings[key] });
     return md.render(markdown);
@@ -27,7 +27,12 @@ function getDisplayedTitle(fragment: DocumentFragment): string | undefined {
 
 /** Converts Markdown to HTML and back, as Joplin does when a note is saved from the Rich Text Editor. */
 function roundTrip(markdown: string, editHtml = (html: string) => html): string {
-    const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' });
+    const turndown = new TurndownService({
+        headingStyle: 'atx',
+        codeBlockStyle: 'fenced',
+        bulletListMarker: '-',
+        emDelimiter: '*',
+    });
     return turndown.turndown(editHtml(renderHtml(markdown)));
 }
 
@@ -48,11 +53,23 @@ describe('alert rendering', () => {
         expect(getDisplayedTitle(fragment)).toBe('Custom title');
     });
 
-    test('escapes HTML in custom titles', () => {
-        const fragment = render('> [!NOTE] <img src="x"> & more');
+    test('renders Markdown in custom titles', () => {
+        const fragment = render('> [!NOTE] A **bold** `code` \\* title\n> Body');
+        const title = fragment.querySelector('.markdown-alert-title');
 
-        expect(fragment.querySelector('img')).toBeNull();
-        expect(getDisplayedTitle(fragment)).toBe('<img src="x"> & more');
+        expect(getDisplayedTitle(fragment)).toBe('A bold code * title');
+        expect(title?.querySelector('strong')?.textContent).toBe('bold');
+        expect(title?.querySelector('code')?.textContent).toBe('code');
+        expect(title?.textContent).not.toContain('Body');
+    });
+
+    test('renders inline HTML alongside Markdown in custom titles', () => {
+        const fragment = render('> [!NOTE] <kbd>Ctrl</kbd> **plus** <img src="x">');
+        const title = fragment.querySelector('.markdown-alert-title');
+
+        expect(title?.querySelector('kbd')?.textContent).toBe('Ctrl');
+        expect(title?.querySelector('strong')?.textContent).toBe('plus');
+        expect(title?.querySelector('img')?.getAttribute('src')).toBe('x');
     });
 
     test('renders an alert nested in another alert', () => {
@@ -86,14 +103,41 @@ describe('Rich Text Editor round trip', () => {
     test.each([
         ['default title', '> [!NOTE]\n> Body **bold**'],
         ['lowercase type', '> [!note]\n> Body'],
-        ['custom title with special characters', '> [!WARNING] A *title* & [x] <b> "q"\n> Body'],
+        [
+            'custom title with Markdown',
+            '> [!WARNING] A *title* & **b** `c*` [l](https://example.com) 2 \\* 3\n> \n> Body',
+        ],
+        ['custom title followed by a line break', '> [!NOTE] Title  \n> Body'],
+        ['escaped marker', '> \\[!NOTE] Title\n> \n> Body'],
         ['title without a body', '> [!TIP] Only a title'],
         ['multiple paragraphs', '> [!NOTE]\n> One\n> \n> Two'],
-        ['nested alert', '> [!NOTE]\n> Outer\n> \n> > [!TIP] Inner title\n> > Inner'],
+        ['nested alert', '> [!NOTE]\n> Outer\n> \n> > [!TIP] Inner title\n> > \n> > Inner'],
         ['surrounding text', 'Before\n\n> [!NOTE]\n> Body\n\nAfter'],
         ['plain blockquote', '> Plain quote'],
     ])('preserves %s', (_name, markdown) => {
         expect(roundTrip(markdown)).toBe(markdown);
+    });
+
+    test('only adds trailing spaces and escapes to a custom title, and only once', () => {
+        const converted = roundTrip('> [!NOTE] 2 * 3 [x]\n> Body');
+
+        expect(converted).toBe('> [!NOTE] 2 \\* 3 \\[x\\]  \n> Body');
+        expect(roundTrip(converted)).toBe(converted);
+    });
+
+    test('keeps the marker and body when editing a custom title', () => {
+        const edited = roundTrip('> [!NOTE] Title\n> Body', (html) =>
+            html.replace('Title', 'New <strong>title</strong>')
+        );
+        expect(edited).toBe('> [!NOTE] New **title**  \n> Body');
+        expect(roundTrip(edited)).toBe(edited);
+    });
+
+    test('keeps the marker when a custom title is cleared', () => {
+        const edited = roundTrip('> [!NOTE] Title\n> Body', (html) => html.replace('Title', ''));
+
+        expect(edited).toMatch(/^> \[!NOTE\] *\n> Body$/);
+        expect(getDisplayedTitle(render(edited))).toBe('Note');
     });
 
     test('keeps the marker on its own line when the body starts with a list', () => {
@@ -105,6 +149,6 @@ describe('Rich Text Editor round trip', () => {
 
     test('keeps edits made to the alert body', () => {
         const edited = roundTrip('> [!NOTE] Title\n> Body', (html) => html.replace('Body', 'Edited</p><p>Added'));
-        expect(edited).toBe('> [!NOTE] Title\n> Edited\n> \n> Added');
+        expect(edited).toBe('> [!NOTE] Title  \n> Edited\n> \n> Added');
     });
 });

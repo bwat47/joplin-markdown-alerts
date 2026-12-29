@@ -17,16 +17,28 @@
     margin-bottom: 0;
 }
 
-.markdown-alert .markdown-alert-title {
-    display: flex;
-    /* Matches Joplin's paragraph spacing. Collapses with the paragraph's own margin if there is no text after the title. */
-    margin-bottom: 1.35em;
+/* Limited to the first paragraph, since the Rich Text Editor can copy the title element to a new one. */
+.markdown-alert > p:first-child > .markdown-alert-title {
+    color: var(--markdown-alert-color);
     font-weight: 600;
-    align-items: center;
-    line-height: 1;
 }
 
-.markdown-alert .markdown-alert-title .octicon {
+/* Titles without custom text. The margin matches Joplin's paragraph spacing. */
+.markdown-alert .markdown-alert-marker.markdown-alert-title {
+    display: block;
+    margin-bottom: 1.35em;
+}
+
+/*
+ * Custom titles followed by a line break and the alert body. These can't be block elements, as the
+ * line break would then add an empty line.
+ */
+.markdown-alert > p:first-child > .markdown-alert-title:has(+ br) {
+    display: inline-block;
+    margin-bottom: 1.35em;
+}
+
+.markdown-alert .markdown-alert-marker .octicon {
     margin-right: 0.5rem;
     display: inline-block;
     overflow: visible !important;
@@ -39,17 +51,9 @@
     background-color: var(--color-note-bg);
 }
 
-.markdown-alert.markdown-alert-note .markdown-alert-title {
-    color: var(--color-note);
-}
-
 .markdown-alert.markdown-alert-important {
     --markdown-alert-color: var(--color-important);
     background-color: var(--color-important-bg);
-}
-
-.markdown-alert.markdown-alert-important .markdown-alert-title {
-    color: var(--color-important);
 }
 
 .markdown-alert.markdown-alert-warning {
@@ -57,17 +61,9 @@
     background-color: var(--color-warning-bg);
 }
 
-.markdown-alert.markdown-alert-warning .markdown-alert-title {
-    color: var(--color-warning);
-}
-
 .markdown-alert.markdown-alert-tip {
     --markdown-alert-color: var(--color-tip);
     background-color: var(--color-tip-bg);
-}
-
-.markdown-alert.markdown-alert-tip .markdown-alert-title {
-    color: var(--color-tip);
 }
 
 .markdown-alert.markdown-alert-caution {
@@ -75,17 +71,9 @@
     background-color: var(--color-caution-bg);
 }
 
-.markdown-alert.markdown-alert-caution .markdown-alert-title {
-    color: var(--color-caution);
-}
-
 .markdown-alert.markdown-alert-abstract {
     --markdown-alert-color: var(--color-abstract);
     background-color: var(--color-abstract-bg);
-}
-
-.markdown-alert.markdown-alert-abstract .markdown-alert-title {
-    color: var(--color-abstract);
 }
 
 .markdown-alert.markdown-alert-info {
@@ -93,17 +81,9 @@
     background-color: var(--color-info-bg);
 }
 
-.markdown-alert.markdown-alert-info .markdown-alert-title {
-    color: var(--color-info);
-}
-
 .markdown-alert.markdown-alert-todo {
     --markdown-alert-color: var(--color-todo);
     background-color: var(--color-todo-bg);
-}
-
-.markdown-alert.markdown-alert-todo .markdown-alert-title {
-    color: var(--color-todo);
 }
 
 .markdown-alert.markdown-alert-success {
@@ -111,17 +91,9 @@
     background-color: var(--color-success-bg);
 }
 
-.markdown-alert.markdown-alert-success .markdown-alert-title {
-    color: var(--color-success);
-}
-
 .markdown-alert.markdown-alert-question {
     --markdown-alert-color: var(--color-question);
     background-color: var(--color-question-bg);
-}
-
-.markdown-alert.markdown-alert-question .markdown-alert-title {
-    color: var(--color-question);
 }
 
 .markdown-alert.markdown-alert-failure {
@@ -129,17 +101,9 @@
     background-color: var(--color-failure-bg);
 }
 
-.markdown-alert.markdown-alert-failure .markdown-alert-title {
-    color: var(--color-failure);
-}
-
 .markdown-alert.markdown-alert-danger {
     --markdown-alert-color: var(--color-danger);
     background-color: var(--color-danger-bg);
-}
-
-.markdown-alert.markdown-alert-danger .markdown-alert-title {
-    color: var(--color-danger);
 }
 
 .markdown-alert.markdown-alert-bug {
@@ -147,26 +111,14 @@
     background-color: var(--color-bug-bg);
 }
 
-.markdown-alert.markdown-alert-bug .markdown-alert-title {
-    color: var(--color-bug);
-}
-
 .markdown-alert.markdown-alert-example {
     --markdown-alert-color: var(--color-example);
     background-color: var(--color-example-bg);
 }
 
-.markdown-alert.markdown-alert-example .markdown-alert-title {
-    color: var(--color-example);
-}
-
 .markdown-alert.markdown-alert-quote {
     --markdown-alert-color: var(--color-quote);
     background-color: var(--color-quote-bg);
-}
-
-.markdown-alert.markdown-alert-quote .markdown-alert-title {
-    color: var(--color-quote);
 }
 
 /* Rich Text Editor: overrides TinyMCE's blockquote styles, which are more specific than `.markdown-alert`. */
@@ -180,7 +132,7 @@
  * Rich Text Editor: double-clicking a joplin-editable element opens a dialog that saves its source as
  * a fenced code block, which would break the alert. Ignoring the mouse prevents that.
  */
-.mce-content-body .markdown-alert-title {
+.mce-content-body .markdown-alert-marker {
     pointer-events: none;
 }
 

@@ -88,8 +88,20 @@ describe('alert decorations', () => {
         const harness = createAlertHarness({}, cursor, CUSTOM_TITLE_ALERT_DOC);
         try {
             const titleLine = getTitleLine(harness);
-            expect(titleLine.querySelector('.cm-gh-alert-title-widget')?.textContent).toBe('title');
-            expect(titleLine.textContent).not.toContain('[!info]');
+            expect(titleLine.querySelector('.cm-gh-alert-icon svg')).not.toBeNull();
+            expect(titleLine.textContent).toBe('> title');
+        } finally {
+            harness.destroy();
+        }
+    });
+
+    test('leaves Markdown in a custom title to the editor', () => {
+        const doc = '> [!NOTE]   A **bold** title\n> Body line';
+        const harness = createAlertHarness({}, doc.length, doc);
+        try {
+            const titleLine = getTitleLine(harness);
+            expect(titleLine.textContent).toBe('> A **bold** title');
+            expect(titleLine.querySelector('.cm-gh-alert-title-text')?.textContent).toBe('A **bold** title');
         } finally {
             harness.destroy();
         }
@@ -141,7 +153,8 @@ describe('alert decorations', () => {
         const harness = createAlertHarness({}, EditorSelection.single(0, 1), CUSTOM_TITLE_ALERT_DOC);
         try {
             const titleLine = getTitleLine(harness);
-            expect(titleLine.querySelector('.cm-gh-alert-title-widget')?.textContent).toBe('title');
+            expect(titleLine.querySelector('.cm-gh-alert-icon svg')).not.toBeNull();
+            expect(titleLine.textContent).toBe('> title');
         } finally {
             harness.destroy();
         }

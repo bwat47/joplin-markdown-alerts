@@ -69,14 +69,15 @@ describe('parseGitHubAlertTitleLine', () => {
         expect(line.slice(parsed.markerRange.from, parsed.markerRange.to)).toBe('[!Tip]');
     });
 
-    test('trims the title and computes markerRange with extra whitespace', () => {
-        const line = '   >    [!NOTE]   Title';
+    test('trims the title and computes ranges with extra whitespace', () => {
+        const line = '   >    [!NOTE]   Title  ';
         const parsed = parseGitHubAlertTitleLine(line);
 
         if (!parsed || !('title' in parsed)) throw new Error('Expected a titled alert result');
 
         expect(parsed.type).toBe('note');
         expect(parsed.title).toBe('Title');
+        expect(line.slice(parsed.titleRange.from, parsed.titleRange.to)).toBe('Title');
         expect(line.slice(parsed.markerRange.from, parsed.markerRange.to)).toBe('[!NOTE]');
     });
 });

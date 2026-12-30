@@ -23,8 +23,15 @@
     font-weight: 600;
 }
 
-/* Titles without custom text. The margin matches Joplin's paragraph spacing. */
-.markdown-alert .markdown-alert-marker.markdown-alert-title {
+/*
+ * Titles without custom text. The margin matches Joplin's paragraph spacing.
+ *
+ * The line break comes from a pseudo-element because the marker itself has to stay inline: the Rich
+ * Text Editor can't delete an uneditable `display: block` element with Backspace, so an emptied alert
+ * would be stuck.
+ */
+.markdown-alert .markdown-alert-marker.markdown-alert-title::after {
+    content: '';
     display: block;
     margin-bottom: 1.35em;
 }
